@@ -1,0 +1,108 @@
+name: Firmware page (web only)
+
+# Publishes the page's own code -- web/, the guard, the texts -- without a release.
+#
+# `pages.yml` publishes a tag: its tree, its wasm, its released payload, so the page
+# it deploys is the page of a build. That is the right thing for a release and the
+# wrong thing for a wording fix in the guard, which otherwise waits for the next
+# player build to reach anyone.
+#
+# This job keeps the payload where it belongs (a release) and takes only the code
+# from `main`: the newest release's payload, or the one named in the box. The page
+# therefore still offers released builds and nothing else -- what follows the branch
+# is the builder itself.
+#
+# Manual on purpose: a page that redeploys on every commit is a page nobody looked
+# at. Dispatch it from Actions -> "Firmware page (web only)" after a change to web/
+# that does not need a new player build. There is nothing to type: the branch the
+# run starts from is the page, and the payload is taken from the newest release.
+#
+# Runs only from `main`: the `github-pages` environment refuses any other ref
+# ("Branch ... is not allowed to deploy to github-pages due to environment
+# protection rules").
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+env:
+  WASM_IMAGE: tempotec-wasm-tools
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The payload the page offers
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          # The payload is the built player and the asset tree; it lives on a
+          # release, and the page must not offer a build nobody released. So the
+          # newest release is used, whatever it is -- no tag to type, no tag to
+          # remember, and nothing pinned to the tree this run happens to see.
+          tag=$(gh release list --repo "${{ github.repository }}" --limit 1 --json tagName --jq '.[0].tagName')
+          [ -n "$tag" ] || {
+            echo "no release carries a payload yet; publish one (player-package.yml) before deploying the page" >&2
+            exit 1
+          }
+          echo "tag=$tag" >>"$GITHUB_OUTPUT"
+          echo "payload from release $tag, page code from main"
+
+      - name: Cache the wasm toolchain and the downloaded sources
+        uses: actions/cache@v4
+        with:
+          path: |
+            sonix-packer/build-wasm/dl
+            sonix-packer/build-wasm/src
+            sonix-packer/build-wasm/obj
+            sonix-packer/build-wasm/out
+          key: wasm-${{ hashFiles('sonix-packer/docker/wasm/Dockerfile', 'sonix-packer/tools/wasm/**') }}
+          restore-keys: |
+            wasm-
+
+      - name: The guard, as tests
+        run: node sonix-packer/tools/webtest/guard.test.mjs
+
+      - name: Build mkfs.ubifs for the browser
+        run: sonix-packer/tools/wasm/build.sh
+
+      - name: Stage the site
+        run: |
+          mkdir -p _site/wasm
+          cp -r web/. _site/
+          cp sonix-packer/build-wasm/out/mkfs_ubifs.js \
+             sonix-packer/build-wasm/out/mkfs_ubifs.wasm _site/wasm/
+
+      - name: The release's payload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sonix-packer/tools/make_versions_json.sh _site "${{ github.repository }}" "${{ steps.release.outputs.tag }}"
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -195,6 +195,21 @@ checks the tag's tree out, builds the wasm from it, takes the payload from that
 tag's release and deploys. `player-package.yml` issues the same command at the end
 of a release job, so publishing a release publishes the page.
 
+That ties every page deploy to a release, which is right for a release and wrong for
+a change to the page itself — a wording fix in the guard used to wait for the next
+player build. So there is a second, tagless job for exactly that:
+
+```sh
+gh workflow run pages-web.yml --ref main
+```
+
+or Actions → "Firmware page (web only)" → Run workflow, with nothing to fill in. It
+takes the code from `main` (`web/`, the guard, the texts), builds the wasm from the
+same tree, runs `sonix-packer/tools/webtest/guard.test.mjs` first, and takes the
+*payload* from the newest release — the page keeps offering released builds, it is
+only the builder that follows the branch. Manual on purpose: a page that redeploys
+on every commit is a page nobody looked at.
+
 Only `main` deploys: both jobs are gated on `github.ref == 'refs/heads/main'`, so a
 dispatch from any other branch neither builds nor deploys. That is not politeness —
 the `github-pages` environment refuses any other ref ("Branch ... is not allowed to

@@ -65,6 +65,9 @@ jobs:
           restore-keys: |
             wasm-
 
+      - name: The guard, as tests
+        run: node sonix-packer/tools/webtest/guard.test.mjs
+
       - name: Build mkfs.ubifs for the browser
         run: sonix-packer/tools/wasm/build.sh
 
