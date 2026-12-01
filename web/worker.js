@@ -47,11 +47,11 @@ async function build({ file, version }) {
   } catch (error) {
     throw new Error(`this is not an ISO9660 firmware image: ${error.message}`);
   }
-  // Model first, from three independent pieces of evidence inside the image
-  // (bootloader, kernel, the vendor's own name for the board): a wrong image is
-  // the one mistake this device cannot undo, and the user is not asked to pick a
-  // model -- the image says which one it is.
-  checkImageFiles(iso.files, md5);
+  // Model and vendor base first, from three independent pieces of evidence inside
+  // the image (bootloader, kernel, the vendor's own name for the board): a wrong
+  // image is the one mistake this device cannot undo, and the user is not asked to
+  // pick a model or a base -- the image says which ones it is.
+  const { base } = checkImageFiles(iso.files, md5);
   const get = (name) => iso.files.get(name).data; // the guard has proved they are all there
   const uboot = get('UBOOT.BIN');
   const system = get('SYSTEM.UBI');
@@ -68,11 +68,19 @@ async function build({ file, version }) {
   if (volume.badCrc !== 0) throw new Error(`${volume.badCrc} UBIFS nodes are corrupt in this image`);
   const vfs = Vfs.fromUbifs(volume);
 
-  // The other half of "the right image": the rootfs has to be the vendor's 1.3 for
-  // this device, not a sibling's or a newer base this port has never been built on.
-  // Read from the vendor's own usr/resource/config.json, the only file that states
-  // it; the port's own system-info.json does not exist in the stock image at all.
-  checkVendorConfig(decoder.decode(vfs.require(VENDOR_CONFIG_PATH).read()));
+  // The other half of "the right image": the rootfs has to be the vendor base the
+  // bootloader and kernel named -- 1.3 (whose `usr/resource/config.json` states it)
+  // or 1.0 (which predates that file, so its absence is what is checked). The
+  // port's own system-info.json does not exist in a stock image at all.
+  const vendorConfig = vfs.find(VENDOR_CONFIG_PATH);
+  const { base: rootfsBase } = checkVendorConfig(
+    vendorConfig ? decoder.decode(vendorConfig.read()) : null,
+    { base },
+  );
+  say(
+    'read',
+    `Vendor base ${rootfsBase}: bootloader, kernel and rootfs all name it`,
+  );
   progress(0.35);
 
   say('install', 'Installing the player, the launcher and the assets');

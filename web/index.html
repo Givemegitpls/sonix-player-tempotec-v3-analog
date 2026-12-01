@@ -21,6 +21,15 @@
           libraries nothing uses any more, repack the rootfs and write the checksums the device's
           updater verifies. The kernel and the bootloader are carried through untouched.
         </p>
+        <p class="lead small">
+          It builds on one of the two vendor bases this port supports: <strong>1.3 — recommended</strong>,
+          the base everything was measured against, or <strong>1.0</strong>, the older one, whose kernel
+          predates the battery and charging rework. Any other image is refused, with a sentence that
+          says what was found and what was expected. Neither is distributed here: the vendor publishes
+          its firmware on
+          <a href="https://www.tempotec.net/pages/firmware-download" rel="noreferrer">TempoTec’s download page</a>
+          — today that page lists the V3’s 1.0; the 1.3 build comes from TempoTec support.
+        </p>
       </header>
 
       <section id="version-block">

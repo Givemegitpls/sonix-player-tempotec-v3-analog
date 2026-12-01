@@ -34,20 +34,28 @@ refuses with a sentence naming what it found (`web/lib/guard.js`, tested by
 
 | what | evidence | why it is the one to check |
 |---|---|---|
-| the model | `UBOOT.BIN` md5 `1f54858d…` | a wrong bootloader is the only mistake this device cannot undo |
-| the model, again | `UIMAGE.BIN` md5 `35889275…` | one digest can in principle belong to more than one board; two that must both match cannot |
-| the model, a third time | `VERSION.TXT` says `name=v3_analog` | the vendor's own name for the board, and free to read |
-| the vendor base | `system-info.json` inside the rootfs: `OS_version` is `1.3…` | the `.upt` never states "1.3"; the rootfs does, and the port is built on 1.3 only |
+| the model | `VERSION.TXT` says `name=v3_analog` | the vendor's own name for the board, and free to read |
+| the vendor base | `UBOOT.BIN` md5 `1f54858d…` (1.3) or `e1b0c012…` (1.0) | a wrong bootloader is the only mistake this device cannot undo, and its digest is what tells the two bases apart |
+| the same base, again | `UIMAGE.BIN` md5 `35889275…` (1.3) or `49d032f8…` (1.0) | one digest can in principle belong to more than one board, and the kernel has to be the *same* base's: two halves of one image, never a mix |
+| the base inside the rootfs | `usr/resource/config.json` says `"version":"1.3"`; the vendor's 1.0 has no such file | the `.upt` never states the vendor version, the rootfs does — and on 1.0 its absence is the evidence |
 
-The base is compared as major.minor, so the vendor's `1.3.0` and the port's own
-`1.3.0/0.5.0` both answer 1.3 -- and a `1.4` is refused with both numbers. The
-payload is refused for another board by `web/lib/payload.js` before any of this.
+Two bases are accepted, and the page says in the log which one it found:
+**1.3, recommended** — the base everything was measured against — and **1.0**, the
+older one, still offered because the vendor only ever published that one, whose
+kernel predates the battery and charging rework. Anything else is refused with a
+sentence naming both bases and their digests. The version in `system-info.json`
+(`OS_version`) is *Sonix's* version, not the vendor base, and does not change with
+it. Where to get either: the vendor publishes its firmware on
+<https://www.tempotec.net/pages/firmware-download> (today that page lists the V3's
+1.0; the 1.3 build comes from TempoTec support).
 
 ## What it does, step by step
 
-1. Reads the `.upt` as ISO9660 and refuses anything whose `UBOOT.BIN` is not the
-   V3 Analog's (`1f54858d6b4e6f482a81a3378c0e5bf8`). That digest is the one check
-   that matters: a wrong bootloader is the only mistake this device cannot undo.
+1. Reads the `.upt` as ISO9660 and refuses anything whose `UBOOT.BIN` is not one
+   of the two V3 Analog stock bootloaders — `1f54858d6b4e6f482a81a3378c0e5bf8`
+   (vendor 1.3) or `e1b0c012da7094b8a9686f15c9132ce1` (vendor 1.0) — and then
+   checks that the kernel belongs to the same base. That pair is the check that
+   matters: a wrong bootloader is the only mistake this device cannot undo.
 2. Unpacks the rootfs from `SYSTEM.UBI`. It is a **bare UBIFS image**, not a UBI
    container — no EC/VID headers — so the reader is a linear pass over the LEBs,
    keeping the highest `sqnum` per inode, per (inode, block) and per

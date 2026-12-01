@@ -449,21 +449,26 @@ STOCK="<the stock v3_analog.upt>" ./v3_analog_packer.sh
 ```
 
 The stock image itself is not in the repository. It is the vendor's own
-firmware for this model -- **1.3**, the build the port is developed against;
-copies circulate on the 4pda.to forum -- and it is the one input a clone has to
-bring from outside. Before starting, check it is the right one:
+firmware for this model, and two bases are accepted: **1.3, recommended** -- the
+build the port is developed against, copies of which circulate on the 4pda.to
+forum -- and **1.0**, the older one, which the vendor's own page still offers
+(`https://www.tempotec.net/pages/firmware-download`). It is the one input a clone
+has to bring from outside. Before starting, check it is one of the two, whole:
 
-| in the stock `.upt` | expected |
-|---|---|
-| `UIMAGE.BIN` | md5 `35889275f8bed2f967a18f6a8b66495c` |
-| `UBOOT.BIN` | md5 `1f54858d6b4e6f482a81a3378c0e5bf8` |
-| `VERSION.TXT` | `name=v3_analog`, `ver=2024-12-24T11:00:26+08:00` |
+| in the stock `.upt` | 1.3 | 1.0 |
+|---|---|---|
+| `UBOOT.BIN` | `1f54858d6b4e6f482a81a3378c0e5bf8` | `e1b0c012da7094b8a9686f15c9132ce1` |
+| `UIMAGE.BIN` | `35889275f8bed2f967a18f6a8b66495c` | `49d032f87135aa70ec61d38b726dd2a2` |
+| `VERSION.TXT` | `ver=2024-12-24T11:00:26+08:00` | `ver=2024-01-30T12:04:53+08:00` |
 
 The packer reads the bootloader out of it and carries it into our image
-untouched, so it refuses a stock image whose `UBOOT.BIN` is not the one above:
-a different bootloader is the one mistake on this device that cannot be undone
-from a card. A vendor version newer than 1.3 has its own digest, and the check
-takes it on the command line then (`STOCK_UBOOT_MD5=<md5>`).
+untouched, so it refuses a stock image whose `UBOOT.BIN` is neither digest, and
+refuses one whose kernel is not that base's: a different bootloader is the one
+mistake on this device that cannot be undone from a card, and half of one image
+with half of another is how that mistake happens. It prints the base it found and
+warns on 1.0 that 1.3 is the recommended one -- the 1.0 kernel is the one without
+the battery and charging rework. A vendor version newer than 1.3 has its own
+digest, and the check takes it on the command line then (`STOCK_UBOOT_MD5=<md5>`).
 
 What it does, in order: unpacks the stock `.upt` (an ISO) and extracts
 `SYSTEM.UBI` (the UBIFS rootfs) from it; deletes `usr/bin/hiby_player` and

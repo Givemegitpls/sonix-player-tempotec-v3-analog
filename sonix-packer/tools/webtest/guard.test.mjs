@@ -42,14 +42,39 @@ const image = (overrides = {}) => {
   return files;
 };
 
-const expect = () => ({ uboot: md5(bytes('bootloader')), kernel: md5(bytes('kernel')), versionName: 'v3_analog' });
+const expect = () => ({
+  bases: [{ version: 'test', uboot: md5(bytes('bootloader')), kernel: md5(bytes('kernel')), vendorConfig: '1.3' }],
+  versionName: 'v3_analog',
+});
+
+// Two synthetic bases, so the selection between them can be exercised without the
+// real digests: 1.3 is the one `expect()` describes, 1.0 is a second pair.
+const alternative = {
+  version: '1.0',
+  uboot: md5(bytes('older bootloader')),
+  kernel: md5(bytes('older kernel')),
+  vendorConfig: null,
+};
+const twoBases = () => ({ bases: [expect().bases[0], alternative], versionName: 'v3_analog' });
 
 console.log('image files');
 
-test('the right image passes and reports both digests', () => {
+test('the right image passes and reports both digests and its base', () => {
   const result = guard.checkImageFiles(image(), md5, expect());
   assert.equal(result.uboot, md5(bytes('bootloader')));
   assert.equal(result.kernel, md5(bytes('kernel')));
+  assert.equal(result.base.version, 'test');
+});
+
+test('either base passes, and the one that matched is reported', () => {
+  const older = image({ 'UBOOT.BIN': bytes('older bootloader'), 'UIMAGE.BIN': bytes('older kernel') });
+  assert.equal(guard.checkImageFiles(older, md5, twoBases()).base.version, '1.0');
+  assert.equal(guard.checkImageFiles(image(), md5, twoBases()).base.version, 'test');
+});
+
+test('the two halves of different bases are refused', () => {
+  const mixed = image({ 'UBOOT.BIN': bytes('older bootloader') });
+  assert.throws(() => guard.checkImageFiles(mixed, md5, twoBases()), /stock kernel.*different images/s);
 });
 
 test('a missing file is refused by name', () => {
@@ -61,6 +86,15 @@ test('a missing file is refused by name', () => {
 test("another model's bootloader is refused before anything else", () => {
   const files = image({ 'UBOOT.BIN': bytes('someone else’s bootloader') });
   assert.throws(() => guard.checkImageFiles(files, md5, expect()), /stock bootloader/);
+});
+
+test('an unknown bootloader is refused naming every accepted base', () => {
+  const files = image({ 'UBOOT.BIN': bytes('someone else’s bootloader') });
+  assert.throws(() => guard.checkImageFiles(files, md5, twoBases()), /1\.0.*1\.0|test.*1\.0/);
+  assert.throws(
+    () => guard.checkImageFiles(files, md5, twoBases()),
+    new RegExp(alternative.uboot),
+  );
 });
 
 test('a matching bootloader with a foreign kernel is refused too', () => {
@@ -101,6 +135,27 @@ test('a newer vendor base is refused with both numbers', () => {
   assert.throws(() => guard.checkVendorConfig(vendorConfig({ version: '1.4' })), /1\.4.*1\.3/);
 });
 
+test('the 1.0 base is accepted, and needs no config.json', () => {
+  const result = guard.checkVendorConfig(null, { base: { version: '1.0', vendorConfig: null } });
+  assert.equal(result.base, '1.0');
+  assert.equal(result.version, null);
+});
+
+test('a rootfs claiming 1.0 for a 1.3 bootloader and kernel is refused', () => {
+  assert.throws(() => guard.checkVendorConfig(vendorConfig({ version: '1.0' })), /1\.0.*1\.3/);
+});
+
+test('a 1.0 base that carries config.json is refused', () => {
+  assert.throws(
+    () => guard.checkVendorConfig(vendorConfig(), { base: { version: '1.0', vendorConfig: null } }),
+    /carries usr\/resource\/config\.json/,
+  );
+});
+
+test('a 1.3 rootfs without config.json is refused', () => {
+  assert.throws(() => guard.checkVendorConfig(null), /no usr\/resource\/config\.json/);
+});
+
 test('another model is refused with the firmware it names', () => {
   const text = vendorConfig({ firmware_name: 'r3proii', ota_name: 'HiBy R3 Pro II' });
   assert.throws(() => guard.checkVendorConfig(text), /r3proii/);
@@ -115,7 +170,7 @@ test('a config.json with no product record is refused', () => {
 });
 
 test('unreadable JSON is refused without throwing a parse error at the caller', () => {
-  assert.throws(() => guard.checkVendorConfig('not json at all'), /no readable usr\/resource\/config\.json/);
+  assert.throws(() => guard.checkVendorConfig('not json at all'), /not readable JSON/);
 });
 
 console.log(failures === 0 ? '\nok' : `\n${failures} failure(s)`);

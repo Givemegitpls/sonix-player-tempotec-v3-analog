@@ -157,10 +157,11 @@ branch.
 `v3_analog.upt` and install it from Settings → System → Update firmware →
 From SD card, or through recovery. The official builds are on
 [TempoTec's firmware page](https://www.tempotec.net/pages/firmware-download):
-take the V3 Analog's own, not the V3 Blaze's and not the older V3's. The one
-this port is developed against is build **1.3**
-(`ver=2024-12-24T11:00:26+08:00`), and the packer refuses any other stock
-`.upt` whose `UBOOT.BIN` it does not know (see
+take the V3 Analog's own, not the V3 Blaze's and not the older V3's. That page
+lists the V3's **1.0** today; the build this port is developed against and
+recommends is **1.3** (`ver=2024-12-24T11:00:26+08:00`), which TempoTec support
+sends on request. Both are accepted as a base — whole, never mixed — and the packer
+refuses any stock `.upt` whose `UBOOT.BIN` is neither of the two (see
 [docs/V3-ANALOG.md](docs/V3-ANALOG.md#the-image-v3_analogupt)).
 
 **If the player does not boot:** with the player off, hold **Power + Previous
@@ -182,18 +183,22 @@ toolchain, the glibc 2.16 handling — is in
 upstream build documentation in
 [UPSTREAM-README.md](UPSTREAM-README.md).
 
-The packer starts from the **vendor's own 1.3 firmware**, which is not
-redistributed here. It checks that the bootloader inside it is the stock one
-(`UBOOT.BIN` md5 `1f54858d6b4e6f482a81a3378c0e5bf8`) and, unless asked to
-replace it, carries the stock kernel (`UIMAGE.BIN` md5
-`35889275f8bed2f967a18f6a8b66495c`) through untouched -- `KERNEL_IMAGE=` puts
-a replacement in its place and the update digest is recomputed
+The packer starts from the **vendor's own firmware**, which is not
+redistributed here. Two bases are accepted: **1.3, recommended**, the build
+everything was measured against, and **1.0**, the older one the vendor still
+publishes. It checks that the bootloader inside the `.upt` is one of the two
+(`UBOOT.BIN` md5 `1f54858d6b4e6f482a81a3378c0e5bf8` for 1.3,
+`e1b0c012da7094b8a9686f15c9132ce1` for 1.0) and that the kernel belongs to the
+same base, then, unless asked to replace it, carries the stock kernel
+(`UIMAGE.BIN` md5 `35889275f8bed2f967a18f6a8b66495c` for 1.3,
+`49d032f87135aa70ec61d38b726dd2a2` for 1.0) through untouched -- `KERNEL_IMAGE=`
+puts a replacement in its place and the update digest is recomputed
 ([docs/KERNEL.md](docs/KERNEL.md), [docs/BUILD.md](docs/BUILD.md)):
 
 ```
 sonix-packer/
 ├── v3_analog_packer.sh
-├── v3_analog_original.upt   the vendor's 1.3 UPT, put here by hand
+├── v3_analog_original.upt   the vendor's stock UPT, put here by hand: 1.3 (recommended) or 1.0
 ├── sonix_player             from sonix-player/docker/build.sh
 ├── sonix_launch             from sonix-player/docker/build.sh
 ├── assets/BLAZE/            the V3 Blaze's interface assets: this port's base

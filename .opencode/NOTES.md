@@ -1311,3 +1311,101 @@ rootfs has no such path, so every build stopped with ENOENT before installing an
 states its identity in `usr/resource/config.json` (`{"type":"product","firmware_name":"v3_analog",
 "ota_name":"TempoTec V3_ANALOG","version":"1.3",...}`), which the port never overwrites; the guard is
 `checkVendorConfig` now and `guard.test.mjs` feeds it fixtures.
+
+## Where the stock 1.3 `.upt` comes from (2026-12-01)
+
+The vendor never published 1.3 for the V3 Analog on its download page: as of today it still
+offers only "TempoTec V3 Firmware V1.0" (`V3_Firmware_V1.0.rar` on Google Drive), and the May 2025
+Wayback snapshot of that page says the same. TempoTec support sends 1.3 on request — that is how it
+reached the forum: 4pda thread `showtopic=1082004`, post #2289 (17.02.25, linkinpeal), attachments
+`v3_analog.zip` (39.29 MB) and `v3_analog.upt.txt` (49.06 MiB), i.e.
+`https://4pda.to/forum/dl/post/32568663/v3_analog.zip` and
+`https://4pda.to/forum/dl/post/32568676/v3_analog.upt.txt`; anonymous requests get 404, the
+attachments need a forum login. The header's "Прошивка V3-A v1.3" link points at that post
+(`p=135333290`). Our own copy, `sonix-packer/v3_analog_original.upt` (51,447,808 bytes), checks out:
+`VERSION.TXT` `name=v3_analog`, `ver=2024-12-24T11:00:26+08:00`, `UBOOT.BIN`
+`1f54858d6b4e6f482a81a3378c0e5bf8`, `UIMAGE.BIN` `35889275f8bed2f967a18f6a8b66495c` — it is the
+same file as the forum's `.upt.txt`.
+
+## The vendor 1.0 kernel against 1.3 (2026-12-01)
+
+For the record, since a 1.0 `.upt` is downloadable from the vendor page and 1.3 is not: the two
+kernels are the same tree, `Linux 3.10.14`, gcc 4.7.2 (Ingenic 2015.02), `changzez@hibyserver`,
+PREEMPT, base `0x80010000`, and the decompressed images are both 7,126,564 bytes. The 1.3 text is
+`0x320` bytes shorter and its entry point is `8051ce20` against `8051d140`. Recovered symbol tables
+(`vmlinux-to-elf`) have 21,446 symbols (1.0) and 21,443 (1.3); 15,357 functions sit at identical
+addresses and only these changed size: cw2015/cw_battery (`cw_bat_work` -260, `cw2015_probe` -140,
+`cw_battery_get_property` +120, `cw_update_config_info` -56, `cw_bat_suspend` -36, `cw_bat_resume`
+-28, `cw_update_vol` -24, `cw_init` +20), `axp2101_charger_probe` +52, `jzmmc_detect_interrupt`
+-48, `ak4493_lch_vol_put`/`ak4493_rch_vol_put` +20 each, `ex_ak4493_dsd_digital_filter_put` +8.
+Gone in 1.3: `cw_read`, `cw_update_charge_status`, `cw_update_time_to_empty`, `write_config_info`;
+new: `get_charge_state`. New strings: `real_SOC`, `chgtermcur`, `lch volume: %d`, `rch volume: %d`,
+`config didn't match, need update config`. bcmdhd was rebuilt (`bcmdhd_1.363.125.7`, 24 Dec 2024),
+and its `Error: The new ATHD set fail` / `Error: The new config set fail` / `JZMMC: delayed %d msecs
+detect` messages are gone. Nothing in jz-fb / pan_display / LCDC changed: the display path and the
+`SET_SLEEP` panel ioctl are the same code in both. So the 1.3 kernel is a battery/charging (the
+overheating fix), SD-detect and AK4493-volume maintenance build, not a different display or audio
+transport.
+
+## Building on the vendor 1.0 (2026-12-01)
+
+`STOCK=/path/v3_analog.upt STOCK_UBOOT_MD5=e1b0c012da7094b8a9686f15c9132ce1 SKIP_PLAYER_BUILD=1
+./v3_analog_packer.sh` packs a working image on the 1.0 base: `out/v3_analog.upt` comes out 55,638,016
+bytes with `UBOOT.BIN` `e1b0c012…`, `UIMAGE.BIN` `49d032f8…` (1.0's kernel, untouched), `VERSION.TXT`
+`2024-01-30T12:04:53+08:00`, and `UPDATE.TXT` matching the packed `SYSTEM.UBI` (`24a3ad7e…`) and the
+kernel. `install_tree.sh` needs nothing from 1.3; `trim_stock.py` works because the library sets of
+the two bases are identical. The only guard that refuses 1.0 is the browser build
+(`web/lib/guard.js`, `checkVendorConfig` wants `"version":"1.3"` in `usr/resource/config.json`),
+never the shell packer.
+
+The resulting tree has 453 files against the 1.3 build's 458; the differences are exactly the vendor
+files the port does not ship — `usr/resource/config.json`, `bluealsa_config`, `config_2025.json`,
+`ot_devices_2025.json`, `set_functions.json` — and three vendor binaries that differ between the
+bases (`sbin/adb`, `sbin/adbd`, `usr/bin/dmrd`) plus `usr/resource/ot_devices.json`; the port's
+player, launcher, languages and assets live in `usr/resource/sonix/` and are base-independent.
+`OS_version` in `assets/V3ANALOG/…/system-info.json` is *Sonix's* version (1.3.0 today), not the
+vendor base, so it reads `1.3.0/<build>` on a 1.0 base on purpose -- the owner asked for this to be
+left alone; nothing else in the image names the base. Worth remembering that the 1.0
+kernel is the one without the battery/charging rework (see the kernel note above).
+
+Flashed the 1.0-based image (`out/v3_analog.upt.1.0`, md5 `abb76da4…`) on the test unit on
+2026-12-01 via `echo recovery > /proc/jz/reset/reset` (adb back after 60 s). It boots: kernel
+`#1 PREEMPT Tue Jan 30 12:03:46 CST 2024`, `sonix_player` `8a266661…` running, panel up, `/data`
+(ubi1_0) untouched — same files and timestamps as before the flash. `usr/resource/config.json` and
+the other four 1.3-only vendor files are gone, as expected, and nothing noticed. About reads
+`1.3.0/9c697d7d`, which is Sonix's own version and does not change with the base. Rollback image
+stays on the card as `v3_analog_20261116.upt`
+(`9d94427c…`, the 1.3 build): rename it to `v3_analog.upt` and repeat the recovery echo.
+
+## Two accepted bases in the guard (2026-12-01)
+
+The owner asked for the image to be accepted from either vendor base, with 1.3 named as the
+recommended one and the vendor's download page linked. `web/lib/guard.js` now carries `BASES`
+(1.3: uboot `1f54858d…`/kernel `35889275…`, rootfs `usr/resource/config.json` `"1.3"`; 1.0: uboot
+`e1b0c012…`/kernel `49d032f8…`, and the *absence* of that file), `checkImageFiles` returns
+`{base,…}` and refuses a mix of the two halves, `checkVendorConfig(text|null,{base})` checks the
+rootfs against the base the bootloader named, and `worker.js` logs `Vendor base <x>: bootloader,
+kernel and rootfs all name it`. `BASES` is the only place the digests live now; the old
+`STOCK_UBOOT_MD5`/`STOCK_KERNEL_MD5`/`VENDOR_BASE` exports are gone. The shell packer accepts the
+same two bootloader digests by default (`STOCK_UBOOT_MD5` stays as a colon-separated escape hatch),
+checks the kernel pairing, prints the base and warns on 1.0. Tests: `node
+sonix-packer/tools/webtest/guard.test.mjs` (16 cases, both bases, refusals) — and the guard was
+also run against the real 1.3 stock, 1.0 stock, both built images and a hand-made mixed image. The
+wasm harness (`tools/webtest/run.mjs`) needs `tools/wasm/build.sh` first; it is not built here.
+Docs updated: README, docs/BUILD.md §2, docs/FIRMWARE-WEB.md, docs/V3-ANALOG.md. `OS_version`
+(`1.3.0`) is Sonix's version, not the base — leave it alone.
+
+## Running the web builder locally without emscripten (2026-12-01)
+
+`sonix-packer/tools/wasm/build.sh` needs the `tempotec-wasm-tools` image and a network apt — but the
+wasm is our own published artifact, so `curl` the two files from the deployed page into
+`sonix-packer/build-wasm/out/` (`https://givemegitpls.github.io/sonix-player-tempotec-v3-analog/wasm/mkfs_ubifs.{js,wasm}`,
+75 KB + 153 KB) and `stage_site.sh` accepts it (it only checks the .wasm is there). Then
+`cd _site && python3 -m http.server 8000`.
+
+For `tools/webtest/run.mjs read --ref DIR` the reference tree has to be an extraction with modes
+kept: `ubireader_extract_files -k` needs root, so run it in the `tempotec-fw-tools` image (already
+local, no pull), and afterwards `chmod a+rx` only *directories* (`-type d`), never `-R a+rX` — that
+adds the x bit to files like `0744` pngs and produces hundreds of false mode failures (`a+rX` does
+exactly that: 0744 has owner-x, so other gets x too). Faithful extraction gives 2 failures: the
+0700/0750 dirs the chmod had to open (`var/lib/sudo`, `etc/sudoers.d`).

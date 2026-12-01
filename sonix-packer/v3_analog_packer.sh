@@ -16,9 +16,10 @@
 #
 #   v3_analog_packer.sh        this script
 #   v3_analog_original.upt     the stock firmware to start from ($STOCK to point
-#                              somewhere else): the vendor's 1.3 build for this
-#                              model, which this repository does not carry --
-#                              docs/V3-ANALOG.md, "What a fresh clone needs"
+#                              somewhere else): a vendor build for this model,
+#                              whole -- 1.3 (recommended) or 1.0 -- which this
+#                              repository does not carry. docs/V3-ANALOG.md,
+#                              "What a fresh clone needs"
 #   sonix_player               the binary to install -- built from sonix-player/
 #   sonix_launch               and its launcher when they are not here yet, in
 #                              the container sonix-player/docker describes
@@ -72,9 +73,17 @@ NEED_STOCK=1
 # The stock image's bootloader, which is carried through into ours untouched.
 # It is the one file whose contents matter more than anything else here: a wrong
 # stock image is a wrong UBOOT.BIN, and writing a wrong bootloader is the one
-# way to brick this device. A newer vendor firmware would bring its own digest,
-# which is why this is a variable rather than a constant in the check below.
-STOCK_UBOOT_MD5="${STOCK_UBOOT_MD5:-1f54858d6b4e6f482a81a3378c0e5bf8}"
+# way to brick this device.
+#
+# Two vendor bases are accepted, as a pair of digests: 1.3 (1f54858d…), the base
+# everything was measured against and the one recommended, and 1.0 (e1b0c012…),
+# the older one whose kernel predates the battery and charging rework. Anything
+# else is refused. The kernel in the stock image has to be the same base's --
+# unpack_stock checks that pairing too. STOCK_UBOOT_MD5=<md5> is the escape
+# hatch for a base nobody has listed here, and takes one digest.
+STOCK_UBOOT_MD5="${STOCK_UBOOT_MD5:-1f54858d6b4e6f482a81a3378c0e5bf8:e1b0c012da7094b8a9686f15c9132ce1}"
+STOCK_KERNEL_1_3="${STOCK_KERNEL_1_3:-35889275f8bed2f967a18f6a8b66495c}"
+STOCK_KERNEL_1_0="${STOCK_KERNEL_1_0:-49d032f87135aa70ec61d38b726dd2a2}"
 
 # A kernel to install instead of the stock one. Optional: without it the stock
 # UIMAGE.BIN is carried through untouched. When it is there it has to be a
@@ -334,13 +343,45 @@ unpack_stock() {
 	# stock image: this is the one file that bricks the device when it is wrong,
 	# and it is not the file the rest of the build would notice.
 	stock_uboot_md5="$(md5sum "$ISO_DIR/UBOOT.BIN" | cut -d' ' -f1)"
-	if [ "$stock_uboot_md5" != "$STOCK_UBOOT_MD5" ]; then
-		die "this stock image's UBOOT.BIN is $stock_uboot_md5, not the V3 Analog stock
-     bootloader $STOCK_UBOOT_MD5. Either it is the wrong model's firmware, or a
-     vendor version newer than the one this port was built on -- in which case
-     read what changed, then set STOCK_UBOOT_MD5=$stock_uboot_md5 to say so."
+	stock_kernel_md5="$(md5sum "$ISO_DIR/UIMAGE.BIN" | cut -d' ' -f1)"
+	case ":${STOCK_UBOOT_MD5}:" in
+	*":$stock_uboot_md5:"*) ;;
+	*)
+		die "this stock image's UBOOT.BIN is $stock_uboot_md5, and the bootloaders this port
+     builds on are the vendor's 1.3 (1f54858d6b4e6f482a81a3378c0e5bf8) and 1.0
+     (e1b0c012da7094b8a9686f15c9132ce1). Either it is the wrong model's firmware, or a
+     vendor version this port has not been built on -- in which case read what changed,
+     then set STOCK_UBOOT_MD5=$stock_uboot_md5 to say so."
+		;;
+	esac
+
+	# Which base this is, and the kernel that has to come with it: two halves of one
+	# image, never a mix.
+	case "$stock_uboot_md5" in
+	1f54858d6b4e6f482a81a3378c0e5bf8)
+		stock_base=1.3
+		stock_kernel="$STOCK_KERNEL_1_3"
+		;;
+	e1b0c012da7094b8a9686f15c9132ce1)
+		stock_base=1.0
+		stock_kernel="$STOCK_KERNEL_1_0"
+		;;
+	*)
+		stock_base=custom
+		stock_kernel=
+		;;
+	esac
+	if [ -n "$stock_kernel" ] && [ "$stock_kernel_md5" != "$stock_kernel" ]; then
+		die "this stock image's UBOOT.BIN is the vendor $stock_base one, but its UIMAGE.BIN is
+     $stock_kernel_md5 and the vendor $stock_base kernel is $stock_kernel: the two halves
+     are from different images, and this port does not build on such a tree."
 	fi
-	say "    UBOOT.BIN: $stock_uboot_md5, the stock bootloader (carried through)"
+	say "    UBOOT.BIN: $stock_uboot_md5, the vendor $stock_base stock bootloader (carried through)"
+	say "    UIMAGE.BIN: $stock_kernel_md5, the vendor $stock_base stock kernel"
+	if [ "$stock_base" = 1.0 ]; then
+		warn "stock base 1.0: its kernel predates the battery and charging rework; 1.3 is
+     the recommended base (docs/BUILD.md)"
+	fi
 
 	fw ubireader_extract_files -k -o "build/SYSTEM" "build/iso/SYSTEM.UBI"
 	[ -d "$TREE/usr/bin" ] || die "the rootfs did not extract."

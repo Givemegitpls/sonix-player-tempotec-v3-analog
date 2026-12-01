@@ -56,27 +56,35 @@ cd sonix-player-tempotec-v3-analog
 
 ---
 
-## 2. Get the stock firmware (OFW 1.3)
+## 2. Get the stock firmware (OFW 1.3, recommended)
 
-The port is built **on top of** the vendor's `v3_analog.upt`, the build this
-device shipped with and the one everything was measured against: `VERSION.TXT`
-says `name=v3_analog`, `ver=2024-12-24T11:00:26+08:00`.
+The port is built **on top of** the vendor's `v3_analog.upt`. Two vendor bases are
+accepted — **1.3, recommended**, the build everything was measured against
+(`VERSION.TXT`: `ver=2024-12-24T11:00:26+08:00`), and **1.0**, the older one
+(`ver=2024-01-30T12:04:53+08:00`), whose kernel predates the battery and charging
+rework. Either has to be taken whole: the bootloader and the kernel inside one
+`.upt` must belong to the same base.
 
-It is not in this repository and no mirror is hosted here. Take it from the
-vendor's update, from the box's own card, or from a forum copy of the 1.3
-firmware (the 4pda thread for the device has it). Whatever the source, the two
-files that matter must be these:
+Neither is in this repository and no mirror is hosted here. Take one from the
+vendor's update, from the box's own card, from TempoTec support, or from a forum
+copy (the 4pda thread for the device has the 1.3). The vendor's own download page,
+<https://www.tempotec.net/pages/firmware-download>, lists the V3's 1.0 today;
+1.3 comes from support. Whatever the source, the pair of files that matter must be
+one of these two rows:
 
-| file inside the `.upt` | md5 |
-|---|---|
-| `UBOOT.BIN` | `1f54858d6b4e6f482a81a3378c0e5bf8` |
-| `UIMAGE.BIN` | `35889275f8bed2f967a18f6a8b66495c` |
+| file inside the `.upt` | 1.3 | 1.0 |
+|---|---|---|
+| `UBOOT.BIN` | `1f54858d6b4e6f482a81a3378c0e5bf8` | `e1b0c012da7094b8a9686f15c9132ce1` |
+| `UIMAGE.BIN` | `35889275f8bed2f967a18f6a8b66495c` | `49d032f87135aa70ec61d38b726dd2a2` |
 
-The packer checks `UBOOT.BIN` itself and refuses to build an image whose
-bootloader is not the one above — a wrong bootloader is the one mistake on this
-device that cannot be undone from a card. `UIMAGE.BIN` has no digest to be checked
-against: a kernel installed in its place (§5, step 1) has to be a uImage and no
-larger than the stock one.
+The packer reads both digests and refuses anything whose bootloader is neither of
+the two, or whose kernel is not the one that base's bootloader came with — a wrong
+bootloader is the one mistake on this device that cannot be undone from a card, and
+a mix of two images is the usual way to get one. It prints the base it recognised;
+on 1.0 it also warns that the recommended base is 1.3. `STOCK_UBOOT_MD5=<md5>` is
+the escape hatch for a base nobody has listed. A kernel of your own (§5, step 1)
+replaces `UIMAGE.BIN` in that copy, and has to be a uImage no larger than the
+stock one.
 
 To look before you build:
 
