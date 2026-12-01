@@ -1409,3 +1409,25 @@ local, no pull), and afterwards `chmod a+rx` only *directories* (`-type d`), nev
 adds the x bit to files like `0744` pngs and produces hundreds of false mode failures (`a+rX` does
 exactly that: 0744 has owner-x, so other gets x too). Faithful extraction gives 2 failures: the
 0700/0750 dirs the chmod had to open (`var/lib/sudo`, `etc/sudoers.d`).
+
+## The page deploy that failed on apt, and the image cache (2026-12-01)
+
+The first run of `pages-web.yml` (`eeb326a`, run 46664252879) died in "Build mkfs.ubifs for
+the browser" after 11 minutes: `docker build` was reinstalling emscripten from
+`archive.ubuntu.com` (225 MB, indexes at 218 kB/s), the mirror started dropping the fetches
+(`Err:62 ... Connection failed [IP: 185.125.190.81 80]`, `Cannot initiate the connection ...
+connect (101: Network is unreachable)` for every IPv6 address), and apt gave up. Nothing in
+`tools/wasm/` or the Dockerfile had changed since the 24.11 run that succeeded — the image is
+built from scratch on every run, so every deploy was one slow mirror away from failing.
+The deploy job was skipped and the live page stayed on the 24.11 tree.
+
+Fixed by caching the image itself: both `pages.yml` and `pages-web.yml` carry a
+"Cache the wasm image" step (`path: ~/.cache/tempotec-wasm`, key
+`wasm-image-<hashFiles of the Dockerfile>`) and the build step does `docker load` if the
+tarball is there, `docker save` after building if it is not. The tarball is 483 MB
+(`docker save` of the 2 GB image) — within the 10 GB cache budget. Verified locally both
+ways: cache miss (build.sh builds, save runs) and cache hit after `docker rmi` (`Loaded image:
+tempotec-wasm-tools:latest`, then a compile with no apt at all). The Dockerfile's apt calls
+now carry `Acquire::Retries=10`, `Acquire::ForceIPv4=true` and `Acquire::http::Timeout=30`;
+the IPv4 pin matters because the container has no IPv6 route and apt burned whole retry
+rounds on it. A fresh `docker build` with the edited Dockerfile was run locally and succeeds.

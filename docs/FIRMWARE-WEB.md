@@ -162,6 +162,14 @@ the packer's tools image carries), lzo 2.10, zlib 1.3.2.
 sonix-packer/tools/wasm/build.sh          # -> sonix-packer/build-wasm/out/
 ```
 
+Both workflows cache the *image* as well (`wasm-image-<hash of the Dockerfile>`):
+`docker save` after the first build, `docker load` on every later run, so a deploy
+does not reinstall emscripten from `archive.ubuntu.com`. It used to, and on
+2026-12-01 the mirror dropped the connections mid-install and took a page deploy
+with it (`Connection failed`, `Network is unreachable`, 11 minutes of apt). The
+Dockerfile now also retries (`Acquire::Retries`) and stays on IPv4
+(`Acquire::ForceIPv4`), because the build container has no IPv6 route.
+
 Three things in there are not obvious, and are commented where they live: Debian's
 clang renames a wasm `main` to `__main_argc_argv` (so `mkfs.ubifs` is built with
 `-Dmain=mkfs_ubifs_main`), emscripten's ioctl syscall aborts on an unknown request

@@ -21,7 +21,16 @@ FROM ubuntu:24.04@sha256:008173c23f95b170204355c12626cb5a965d779a7e1283b09e9cffb
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Acquire::Retries: archive.ubuntu.com drops connections often enough that a
+# single-shot apt install of 225 MB fails in CI (it did, on 2026-12-01: the
+# image build died after 11 minutes of "Connection failed"). ForceIPv4: the
+# build container has no IPv6 route, and apt spends whole retry rounds on
+# "Network is unreachable" for the IPv6 addresses before trying IPv4 at all.
+# http::Timeout keeps a stalled mirror from eating the step's budget.
+RUN apt-get -o Acquire::Retries=10 -o Acquire::ForceIPv4=true -o Acquire::http::Timeout=30 \
+        update \
+    && apt-get -o Acquire::Retries=10 -o Acquire::ForceIPv4=true -o Acquire::http::Timeout=30 \
+        install -y --no-install-recommends \
         emscripten \
         make \
         ca-certificates \

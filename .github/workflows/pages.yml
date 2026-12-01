@@ -68,8 +68,35 @@ jobs:
       - name: The guard, as tests
         run: node sonix-packer/tools/webtest/guard.test.mjs
 
+      - name: Cache the wasm image
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/tempotec-wasm
+          key: wasm-image-${{ hashFiles('sonix-packer/docker/wasm/Dockerfile') }}
+
       - name: Build mkfs.ubifs for the browser
-        run: sonix-packer/tools/wasm/build.sh
+        # The image is not rebuilt on every run: `docker load` restores it from the
+        # cache above, so an ordinary deploy never touches archive.ubuntu.com. The
+        # apt install of emscripten inside that image is 225 MB a time, and on
+        # 2026-12-01 it failed there (connections dropped mid-install) and took the
+        # page deploy with it. A missing tarball means the Dockerfile changed:
+        # build.sh builds the image then, and this step saves it for the next run.
+        run: |
+          set -eu
+          image="$HOME/.cache/tempotec-wasm/tempotec-wasm-tools.tar"
+          mkdir -p "$(dirname "$image")"
+          if [ -f "$image" ]; then
+            echo "==> restoring $WASM_IMAGE from the cache"
+            docker load -i "$image"
+          else
+            echo "==> no $WASM_IMAGE in the cache; build.sh will build it"
+          fi
+          sonix-packer/tools/wasm/build.sh
+          if [ ! -f "$image" ]; then
+            echo "==> saving $WASM_IMAGE for the next run"
+            docker save "$WASM_IMAGE" -o "$image.part"
+            mv "$image.part" "$image"
+          fi
 
       - name: Stage the site
         run: |
