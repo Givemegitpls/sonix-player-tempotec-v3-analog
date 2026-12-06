@@ -270,6 +270,7 @@ static const char *const KEEP[] = {
 	"ebook_config.ini.tmp",
 	"tidal_session.ini",
 	"lastfm.session",
+	"listenbrainz.session",
 };
 
 static bool kept(const char *name) {

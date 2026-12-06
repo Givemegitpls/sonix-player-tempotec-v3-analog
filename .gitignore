@@ -119,3 +119,6 @@ patch/v3-panel-blank/UIMAGE.BIN
 
 # The over-the-air package (make package); the release carries the artifact.
 sonix-player/build_pkg/
+
+# Scratch directory the new upstream writes (simulator/feature work).
+sonix-player/tmp/

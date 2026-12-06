@@ -23,6 +23,7 @@
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/nowplaying/trackmenu.h"
 #include "src/system/core/config.h"
+#include "src/system/core/utils.h"
 #include "src/system/playback/device_state.h"
 #include "src/system/core/lang.h"
 #include "src/system/playback/playlist.h"
@@ -192,6 +193,7 @@ typedef struct {
 	lv_obj_t *detail;	// the line under the title: the badge and the artist
 	lv_obj_t *quality;	// ...the badge, on track rows; NULL elsewhere
 	lv_obj_t *artist;	// ...and the artist, where "Show artist" asks for it
+	lv_obj_t *duration; // the track's length, before the menu; NULL on name rows
 	lv_obj_t *menu_btn; // the ellipsis on track rows; NULL on name lists
 	lv_obj_t *chevron;	// the chevron on name rows; NULL on track rows
 	lv_obj_t *check;	// the tick on a chosen row in selection mode
@@ -1129,6 +1131,23 @@ static void row_update_quality(panel_t *p, row_t *row, int index, const char *pa
 	lv_obj_set_hidden(row->quality, false);
 }
 
+// The track's length beside the menu, as the scan stored it. Hidden when the
+// scan could not read it: no length is better than a wrong "0:00".
+static void row_update_duration(row_t *row, const char *path) {
+	if (!row->duration) {
+		return;
+	}
+	long seconds = library_track_duration(path);
+	if (seconds <= 0) {
+		lv_obj_set_hidden(row->duration, true);
+		return;
+	}
+	char text[16];
+	formatDoubleSeconds((double)seconds, text, sizeof(text));
+	lv_label_set_text(row->duration, text);
+	lv_obj_set_hidden(row->duration, false);
+}
+
 // Whether this list is one "Show artist" is on for: all the tracks, the albums
 // and the tracks inside one, a year's or a genre's albums and tracks, the
 // favourites, or a playlist. Not an artist's own lists, where the name is the page's title
@@ -1160,6 +1179,7 @@ static bool panel_shows_artist(const panel_t *p) {
 // neither, the line itself goes, so the title sits in the middle of the row.
 static void row_update_detail(panel_t *p, row_t *row, int index, const char *path) {
 	row_update_quality(p, row, index, path);
+	row_update_duration(row, path);
 
 	const char *artist = panel_shows_artist(p) ? row_artist_at(p, index) : NULL;
 	// Inside an album, only a track by someone other than the album's artist.
@@ -1880,46 +1900,67 @@ static void thumbs_update(panel_t *p) {
 	}
 
 	bool anything_pending = false;
+	bool on_screen_pending = false;
+	int top = lv_obj_get_scroll_y(p->list);
+	int bottom = top + lv_obj_get_height(p->list);
 
-	for (int i = 0; i < ROW_POOL; i++) {
-		row_t *row = &p->rows[i];
-		if (row->index < 0 || row->index >= p->count || row->thumb_settled) {
-			continue;
-		}
-
-		const char *source = NULL;
-		if (!row_at(p, row->index, NULL, &source)) {
-			// The list went stale under the row: the next window_update() reads
-			// it again and binds the row anew. Not "no artwork".
-			if (!p->from_paths && library_index_stale(p->ix)) {
-				anything_pending = true;
+	// The rows on screen first, then those kept either side of it. The worker
+	// serves the lowest slot first, whatever the screen shows, so a row off the
+	// screen is only asked for once every row on it has its answer -- otherwise
+	// the rows kept above the screen are decoded before the ones in sight.
+	for (int pass = 0; pass < 2; pass++) {
+		for (int i = 0; i < ROW_POOL; i++) {
+			row_t *row = &p->rows[i];
+			if (row->index < 0 || row->index >= p->count || row->thumb_settled) {
 				continue;
 			}
-			row->thumb_settled = true;
-			continue;
-		}
-		if (!source) {
-			row->thumb_settled = true; // nothing to load art from
-			continue;
-		}
+			int y = row_y(p, row->index);
+			bool on_screen = y + ROW_HEIGHT > top && y < bottom;
+			if (on_screen != (pass == 0)) {
+				continue;
+			}
 
-		if (!row->thumb_requested) {
-			coverloader_request(row_slot(p, row), source, THUMB_SIZE);
-			row->thumb_requested = true;
-			snprintf(row->thumb_path, sizeof(row->thumb_path), "%s", source);
-		}
+			const char *source = NULL;
+			if (!row_at(p, row->index, NULL, &source)) {
+				// The list went stale under the row: the next window_update()
+				// reads it again and binds the row anew. Not "no artwork".
+				if (!p->from_paths && library_index_stale(p->ix)) {
+					anything_pending = true;
+					continue;
+				}
+				row->thumb_settled = true;
+				continue;
+			}
+			if (!source) {
+				row->thumb_settled = true; // nothing to load art from
+				continue;
+			}
 
-		bool finished = false;
-		cover_image_t image;
-		if (coverloader_take(row_slot(p, row), &image, &finished)) {
-			row->thumb = image;
-			row->has_thumb = true;
-			row->thumb_settled = true;
-			row_show_cover(row, &row->thumb.dsc);
-		} else if (finished) {
-			row->thumb_settled = true; // no artwork in this file
-		} else {
-			anything_pending = true;
+			if (!row->thumb_requested) {
+				if (!on_screen && on_screen_pending) {
+					anything_pending = true; // its turn comes on a later tick
+					continue;
+				}
+				coverloader_request(row_slot(p, row), source, THUMB_SIZE);
+				row->thumb_requested = true;
+				snprintf(row->thumb_path, sizeof(row->thumb_path), "%s", source);
+			}
+
+			bool finished = false;
+			cover_image_t image;
+			if (coverloader_take(row_slot(p, row), &image, &finished)) {
+				row->thumb = image;
+				row->has_thumb = true;
+				row->thumb_settled = true;
+				row_show_cover(row, &row->thumb.dsc);
+			} else if (finished) {
+				row->thumb_settled = true; // no artwork in this file
+			} else {
+				anything_pending = true;
+				if (on_screen) {
+					on_screen_pending = true;
+				}
+			}
 		}
 	}
 
@@ -3155,9 +3196,26 @@ static void reorder_stop(panel_t *p) {
 	}
 }
 
+// Lets go of the artwork a panel asked for and has not got yet. The worker
+// takes requests lowest slot first, and the name lists' slots come before the
+// track lists': left queued, a page of covers nobody can see any more is
+// decoded before the rows of the album just opened. Coming back to the panel
+// asks for them again (screen_loaded_cb), and what was finished meanwhile is
+// in the thumbnail cache by then.
+static void panel_abandon_thumbs(panel_t *p) {
+	for (int i = 0; i < ROW_POOL; i++) {
+		row_t *row = &p->rows[i];
+		if (row->thumb_requested && !row->thumb_settled) {
+			coverloader_release(row_slot(p, row));
+			row->thumb_requested = false;
+		}
+	}
+}
+
 static void screen_unloaded_cb(lv_event_t *e) {
 	reorder_stop(lv_event_get_user_data(e));
 	selection_stop(lv_event_get_user_data(e));
+	panel_abandon_thumbs(lv_event_get_user_data(e));
 }
 
 // Set while a list is reopened under a new ordering: it comes back at the top,
@@ -4119,6 +4177,19 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 		lv_obj_set_clickable(row->playmark, false);
 		lv_obj_set_hidden(row->playmark, true);
 
+		// Only a track has a length; an album row would need the sum, and that
+		// is a different question (#13). Created after the text, which grows,
+		// so it sits against the menu and the title is cut before it.
+		row->duration = NULL;
+		if (is_tracks) {
+			row->duration = lv_label_create(row->button);
+			lv_label_set_text(row->duration, "");
+			lv_obj_add_style(row->duration, &theme_style_text_dim, 0);
+			lv_obj_set_style_text_font(row->duration, &font_ui_20, 0);
+			lv_obj_set_clickable(row->duration, false);
+			lv_obj_set_hidden(row->duration, true);
+		}
+
 		row->menu_btn = NULL;
 		row->chevron = NULL;
 		if (!is_tracks) {
@@ -4418,6 +4489,7 @@ static void page_paint(panel_t *p) {
 		local_color(row->button, LV_STYLE_BG_COLOR, LV_STATE_PRESSED, t, p->tint_pressed);
 		local_color(row->label, LV_STYLE_TEXT_COLOR, 0, t, p->tint_ink);
 		local_color(row->artist, LV_STYLE_TEXT_COLOR, 0, t, p->tint_dim);
+		local_color(row->duration, LV_STYLE_TEXT_COLOR, 0, t, p->tint_dim);
 		local_color(row->playmark, LV_STYLE_BG_COLOR, 0, t, p->tint_ink);
 		if (row->menu_btn) {
 			local_color(lv_obj_get_child(row->menu_btn, 0), LV_STYLE_IMAGE_RECOLOR, 0, t, p->tint_ink);
