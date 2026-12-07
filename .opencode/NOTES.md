@@ -1759,3 +1759,18 @@ error` / `Check the audio signals with a oscilloscope??`. Значит бита 
 только дельта между коммитами (обычно `git diff <предыдущий тег>..HEAD`), а не
 описание того, что уже было закоммичено. Каждый пункт проверять на «было/не было»
 в предыдущем теге, иначе пользователи читают список фич как список изменений.
+
+### exports.list: забытый шаг валит релиз, а не сборку (2026-12-07)
+
+CI по тегу `0.6.0` упал на `make check-exports`:
+`*** ERROR: src/addon/exports.list is stale -- an addon would fail to dlopen()`.
+Причина — новые публичные функции (страница EQ: `eq_get_band_tenths`,
+`eq_response_curve`, `eq_save`, `eq_set_width`, `audio_get/set_bit_perfect`,
+`alsa_dac_has_dop`, плюс аудиокниги). `make target` линкуется со старым списком
+молча, а проверка идёт отдельным шагом.
+
+Лечение: **только в контейнере** — `sonix-player/docker/build.sh regen-exports`
+(хостовый `tools/addon_exports.sh` даёт другой список: 221/209 против реальных
+14/2, суммы при этом совпадают — та самая ловушка из комментария к
+`regen-exports` в Makefile), затем `docker/build.sh check-exports` («the list
+matches the player»), пересборка плеера и коммит списка вместе с изменением. Записан также в `docs/BUILD.md` и `AGENTS.md`.

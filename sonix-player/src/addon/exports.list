@@ -19,6 +19,7 @@
   alsa_controls_note_output;
   alsa_controls_reapply;
   alsa_controls_rewrite_output;
+  alsa_dac_has_dop;
   alsa_dsd_gain_index;
   alsa_list_controls;
   alsa_output_key;
@@ -46,6 +47,7 @@
   audio_external_end;
   audio_external_wanted;
   audio_external_write;
+  audio_get_bit_perfect;
   audio_get_current_file;
   audio_get_dsd_multiple;
   audio_get_gapless;
@@ -72,6 +74,7 @@
   audio_quiet_output_for_power_off;
   audio_resume;
   audio_seek;
+  audio_set_bit_perfect;
   audio_set_completion_hook;
   audio_set_external_release_cb;
   audio_set_fade;
@@ -369,8 +372,9 @@
   eq_apply_preset;
   eq_auto_headroom_tenths;
   eq_band_freq;
-  eq_get_band;
+  eq_get_band_tenths;
   eq_get_enabled;
+  eq_get_width;
   eq_init;
   eq_preset_delete;
   eq_preset_for_each;
@@ -380,8 +384,12 @@
   eq_process;
   eq_process_s32;
   eq_reset;
+  eq_response_curve;
+  eq_save;
   eq_set_band;
+  eq_set_band_tenths;
   eq_set_enabled;
+  eq_set_width;
   factoryreset_clear_stock_data;
   factoryreset_run;
   factoryreset_supported;
@@ -906,6 +914,7 @@
   library_track_album_value;
   library_track_artist;
   library_track_count;
+  library_track_duration;
   library_track_names;
   library_track_places;
   library_track_quality;
@@ -2863,7 +2872,8 @@
   peq_set_band;
   peq_set_enabled;
   peq_set_preamp;
-  playcount_note_playback;
+  playcount_init;
+  playcount_play_counts;
   player_backdrop_image;
   player_board_id;
   player_cover_accent;
@@ -3276,6 +3286,7 @@
   settingsrow_duration_minutes;
   settingsrow_duration_repaint;
   settingsrow_duration_set_minutes;
+  settingsrow_heading;
   settingsrow_name_label;
   settingsrow_name_lines;
   settingsrow_page;
@@ -3360,6 +3371,7 @@
   storage_recheck_card;
   storage_release_for_shutdown;
   storage_sd_device;
+  storage_sd_ready;
   storage_sd_root;
   storage_sd_root_aliases;
   storage_sd_writable;

@@ -136,6 +136,37 @@ ABI. What this tree keeps is the published surface they link against,
 documentation is `docs/ADDONS.md` in that repository — the interface, the card
 layout, the thread rules, the build, and one section per addon.
 
+**The list must be regenerated after adding a public function**, and the failure
+is not a build failure but a check: `make target` links fine against a stale
+list, and then `make check-exports` (the CI runs it, and so does the package
+workflow before it will publish anything) stops with
+
+```
+*** ERROR: src/addon/exports.list is stale -- an addon would fail to dlopen().
+```
+
+and a diff of the names that appeared or disappeared. A new settings page, a new
+`audio_*`/`eq_*` entry point, any function an addon could link against, is
+enough: `2026-12-07`, the EQ page alone added `eq_get_band_tenths`,
+`eq_response_curve`, `audio_get_bit_perfect` and dozens of audiobook accessors.
+The step is one command, and it has to run **in the build container**, not on the
+host: the list is a function of the objects, the toolchain and the directory
+layout, and a host-side run disagrees with both (measured 2026-12-07: 221 added
+and 209 removed on the host against the real 14 and 2 in the container, while the
+totals matched -- exactly the trap `Makefile`'s `regen-exports` comment warns
+about). From the repository root:
+
+```sh
+sonix-player/docker/build.sh regen-exports   # rewrites src/addon/exports.list
+sonix-player/docker/build.sh check-exports   # must say: the list matches the player
+git add sonix-player/src/addon/exports.list  # commit it with the change that caused it
+```
+
+It prints how many names it kept (`exports.list: N names from M objects`), and a
+rebuilt player is needed for the new list to take effect in the link. Because the
+list is checked in and the check runs in CI, forgetting the step fails the
+release, not the build — the binary is already correct by then.
+
 The **first** run does four things by itself and takes a while (20–60 minutes
 on a laptop), all of it inside the container:
 
