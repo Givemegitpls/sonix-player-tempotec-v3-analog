@@ -108,6 +108,56 @@ are `addrs[k] ↔ names[k+4]`.
   cycle it was written for. Treat a replacement kernel as unsupported: wrong bytes there brick the
   device and the only way back is the Ingenic Cloner.
 
+## Native DSD: the chain that was tried (2026-12-07)
+
+The vendor's kernel already contains a native-DSD path: the codec DAI and the
+machine driver (`0x803ddde8`) know `SNDRV_PCM_FORMAT_DSD_U32_BE` (format 53),
+set `sysclk = rate << 5` and call `ak4493_set_samplerate()`, which puts the codec
+into DSD (`ak4493_set_dsdpcm_mode(1)`, register 2 bit 7) for a sysclk of
+2.82..22.58 MHz. What blocks it is policy and clocking, in this order. All
+patches below are byte edits on the stock `kernel.bin` (base virt `0x80010000`,
+file offset = virt − `0x80010000`), rebuilt into a uImage exactly as
+`patch/v3-panel-blank/` does; none of them is shipped.
+
+1. **The CPU-DAI's format mask.** `jz-asoc-aic-i2s` advertises only `S16_LE` and
+   `S24_LE`, so `HW_PARAMS` with format 53 is refused: file `0x6761c0`, the
+   `playback.formats` u64 `0x0000_0110_0000_0045` gains bit 53
+   (`0x0020_0110_0000_0045`). With it `HW_REFINE` offers `2 6 53`.
+2. **The DAI's own whitelist.** `jz_i2s_hw_params()` (`0x803d79c4`) rejects the
+   format again with "-EINVAL, hw params not inval channel … params 35": patch
+   `0x3c7ae0`/`0x3c7ae4` (the shift and the mask of the format comparison) so
+   format 53 passes. `HW_PARAMS` then succeeds.
+3. **The clock.** `cgu_audio_set_rate()` has no entry for the requested
+   2 822 400 Hz (the machine driver asks `rate << 5`); it walks the i2s table at
+   `0x8052b5b0` and hits the terminator, printing "cgu aduio set rate err parent
+   rate:600000000, sample_rate:2822400!". A 24-byte entry in that table's free
+   slot (file `0x51b700`: `{600000000, 2822400, 75, 1993, div 3, 3}`) removes the
+   error; `div 7` is the octave-down alternative (BCK 2.8224 MHz against
+   5.6448 MHz).
+4. **The slot width.** The format→width table at `0x80681720` gives format 53
+   sixteen-bit slots (58-byte records: `0x67199c`), while the ALSA stream is
+   32-bit words: `0x10 0x10` → `0x20 0x20` makes `sample_bits 32`, `frames 64`.
+5. **The bit clock, and where it stops.** The AIC is an I2S *slave*: the machine
+   driver always passes `fmt = 0x1001` (`0x803dde70`), and `jz_set_dai_fmt()`
+   sets AICFR bit 2 (master) only for `fmt & 0xf000 == 0x2000`. In DSD the
+   AK4493's `BICK` is an *input*, so nobody drives the clock and the stream dies
+   in `jz_i2s_trigger`'s AICSR poll: "wait tansmit fifo under run error / Check
+   the audio signals with a oscilloscope??", with `write()` failing after the
+   first periods. Setting the master bit for playback in general breaks every
+   PCM stream (loud crackle, measured); the honest conditional patch (carry the
+   `format == 53` flag through a spare stack slot, `0x3c7b5c`/`0x3c7c74`/
+   `0x3c7c78`) sets AICFR bit 2, verified with `devmem 0x10020000`
+   (`0x070F0855`), and the FIFO still starves. That is where the work stopped:
+   the next question is who is supposed to drive BICK in DSD (an `AICCR` bit, or
+   the codec as master with a different `fmt`), and it is not answered by the
+   binaries this repository has.
+
+The device-side way to ask the question without a player: `/data/dsdprobe2
+/dev/snd/pcmC1D0p 53` (raw `HW_REFINE`/`HW_PARAMS`, no alsa-lib) and
+`/data/dsdwrite /data/dsdtone.raw 88200` (writes a raw `DSD_U32_BE` stream; the
+DMA ring is limited to 127 periods, so period 1024 / buffer 8192). The shipping
+answer for DSD is the decoder's own DSD-to-PCM filter, `docs/V3-ANALOG.md`.
+
 ## Archive
 
 - `ses_ec6820354ffeMOuM0X72my4TUI` — "Декомпиляция slcd_cfg_new в kernel.bin плеера": the

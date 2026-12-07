@@ -82,8 +82,8 @@ This is everything Sonix Player can do today, on both the **R1** and the **R3 Pr
 - **Crossfeed** - mixes a bit of each channel into the other, like speakers do.
 - **Channel balance** and **Mono audio**.
 - The EQ, PEQ and MSEB also work on radio and streaming.
-- **DAC settings** - 4 digital filters, DRE, NOS, high gain, and gain compensation for DSD.
-- **DSD** - played natively, or converted to PCM when the output cannot take it (for example over Bluetooth).
+- **DAC settings** - the AK4493's six interpolation filters, high gain, and gain compensation for DSD (inactive here: this board's DAC has no DSD mode, see below).
+- **DSD** - `.dsf` and `.dff` play through a 176.4 kHz PCM conversion, since this board's DAC takes no DSD of its own; SACD `.iso` and bare `.dsd` are not decoded.
 
 ## Volume and outputs
 
