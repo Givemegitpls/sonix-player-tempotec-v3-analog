@@ -1,5 +1,7 @@
 #include "streaming.h"
 
+#include <stdlib.h>
+
 #include "lvgl/lvgl.h"
 
 #include "src/addon/addon.h"
@@ -20,11 +22,10 @@ static gui_config_t *streaming_cfg;
 // asks for its section in its manifest. Past two rows the page scrolls rather
 // than growing a seventh tile off the bottom edge.
 static int build_entries(grid_entry_t *entries, int max) {
-	(void)max;
 	int count = 0;
 	entries[count++] = (grid_entry_t){.label = "radio", .icon = &icon_menu_radio, .target = &radiopage_screen};
 	entries[count++] = (grid_entry_t){.label = "podcasts", .icon = &icon_menu_podcast, .target = &podcast_screen};
-	count += addon_fill_entries(ADDON_SECTION_STREAMING, entries + count, ADDON_MAX);
+	count += addon_fill_entries(ADDON_SECTION_STREAMING, entries + count, max - count);
 	return count;
 }
 
@@ -32,9 +33,14 @@ void streaming_refresh(void) {
 	if (!streaming_grid || !streaming_cfg) {
 		return; // nothing can have changed before the page was built
 	}
-	grid_entry_t entries[4 + ADDON_MAX];
-	int count = build_entries(entries, 4 + ADDON_MAX);
+	int cap = 4 + addon_count();
+	grid_entry_t *entries = cap > 0 ? calloc((size_t)cap, sizeof(*entries)) : NULL;
+	if (!entries) {
+		return;
+	}
+	int count = build_entries(entries, cap);
 	gridpage_set_entries(streaming_grid, streaming_cfg, entries, count, 2, 3, true);
+	free(entries);
 	if (count > 6) {
 		gridpage_set_scrolling(streaming_grid);
 	} else {
@@ -47,13 +53,18 @@ void streaming_init(gui_config_t *cfg) {
 	podcastpage_init(cfg);
 	streaming_cfg = cfg;
 
-	grid_entry_t entries[4 + ADDON_MAX];
-	int count = build_entries(entries, 4 + ADDON_MAX);
+	int cap = 4 + addon_count();
+	grid_entry_t *entries = cap > 0 ? calloc((size_t)cap, sizeof(*entries)) : NULL;
+	if (!entries) {
+		return;
+	}
+	int count = build_entries(entries, cap);
 
 	// Two columns and three rows of tile, exactly like Music and Wireless, so a
 	// tile here is the same size as a tile there. Four of them fill the first
 	// two rows; the third stays empty rather than the tiles growing to fill it.
 	streaming_grid = gridpage_build(streaming_screen, cfg, entries, count, 2, 3, true);
+	free(entries);
 	if (count > 6) {
 		gridpage_set_scrolling(streaming_grid);
 	}

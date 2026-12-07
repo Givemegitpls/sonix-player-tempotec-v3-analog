@@ -715,8 +715,8 @@ lv_obj_t *settingsrow_heading(lv_obj_t *parent, const char *title) {
 	// The face of an album's disc headings ("Disc 2"), so a section of a page
 	// and a disc of a record read as the same kind of heading.
 	lv_obj_set_style_text_font(heading, &font_ui_20_bold, 0);
-	lv_obj_set_style_pad_top(heading, 14, 0);
-	lv_obj_set_style_pad_hor(heading, 6, 0);
+	lv_obj_set_style_pad_top(heading, SC(14), 0);
+	lv_obj_set_style_pad_hor(heading, SC(6), 0);
 	return heading;
 }
 

@@ -18,14 +18,14 @@
 
 // The board: the plot with the dB scale on its left, each band's value above
 // it and its frequency below.
-#define BOARD_HEIGHT 330
-#define CARD_PAD 12
-#define AXIS_WIDTH 40
-#define TOP_ROW 30
-#define BOTTOM_ROW 30
-#define RIGHT_PAD 6
-#define KNOB 22
-#define KNOB_CHOSEN 30
+#define BOARD_HEIGHT SC(330)
+#define CARD_PAD SC(12)
+#define AXIS_WIDTH SC(40)
+#define TOP_ROW SC(30)
+#define BOTTOM_ROW SC(30)
+#define RIGHT_PAD SC(6)
+#define KNOB SC(22)
+#define KNOB_CHOSEN SC(30)
 // How far a finger moves before a press on the board is a drag.
 #define DRAG_SLOP 4
 // The curve is worked out at this many frequencies and drawn between them.
@@ -488,12 +488,12 @@ static void theme_changed(void) {
 
 static lv_obj_t *corner_button(int slot, const lv_image_dsc_t *glyph, lv_event_cb_t cb) {
 	lv_obj_t *button = lv_btn_create(eq.screen);
-	lv_obj_set_size(button, 56, 56);
+	lv_obj_set_size(button, SC(56), SC(56));
 	lv_obj_set_style_bg_opa(button, LV_OPA_TRANSP, 0);
 	lv_obj_set_style_border_width(button, 0, 0);
 	lv_obj_set_style_shadow_width(button, 0, 0);
 	lv_obj_set_style_pad_all(button, 0, 0);
-	lv_obj_align(button, LV_ALIGN_TOP_RIGHT, -eq.cfg->padding - slot * (56 + 6),
+	lv_obj_align(button, LV_ALIGN_TOP_RIGHT, -eq.cfg->padding - slot * (SC(56) + SC(6)),
 				 eq.cfg->padding + eq.cfg->top_bar_height);
 	lv_obj_add_event_cb(button, cb, LV_EVENT_CLICKED, NULL);
 
@@ -516,7 +516,7 @@ static lv_obj_t *card_create(lv_obj_t *parent) {
 	lv_obj_t *card = lv_obj_create(parent);
 	lv_obj_set_width(card, lv_pct(100));
 	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, 12, 0);
+	lv_obj_set_style_radius(card, SC(12), 0);
 	lv_obj_set_style_border_width(card, 0, 0);
 	lv_obj_set_style_shadow_width(card, 0, 0);
 	lv_obj_set_scrollable(card, false);
@@ -556,7 +556,7 @@ static void build_board(lv_obj_t *container) {
 		char text[8];
 		snprintf(text, sizeof(text), db > 0 ? "+%d" : "%d", db);
 		lv_label_set_text(l, text);
-		lv_obj_set_width(l, AXIS_WIDTH - 8);
+		lv_obj_set_width(l, AXIS_WIDTH - SC(8));
 		lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_RIGHT, 0);
 		lv_obj_set_pos(l, 0, value_y(db * 10) - lv_font_get_line_height(&font_ui_16) / 2);
 	}
@@ -564,24 +564,24 @@ static void build_board(lv_obj_t *container) {
 	int col = (int)column_width();
 	for (int i = 0; i < EQ_BANDS; i++) {
 		eq.values[i] = small_label(eq.board, &font_ui_16);
-		lv_obj_set_width(eq.values[i], col + 6);
+		lv_obj_set_width(eq.values[i], col + SC(6));
 		lv_obj_set_style_text_align(eq.values[i], LV_TEXT_ALIGN_CENTER, 0);
-		lv_obj_set_pos(eq.values[i], column_x(i) - (col + 6) / 2, 2);
+		lv_obj_set_pos(eq.values[i], column_x(i) - (col + SC(6)) / 2, SC(2));
 
 		eq.freqs[i] = small_label(eq.board, &font_ui_16);
 		char text[8];
 		freq_short(eq_band_freq[i], text, sizeof(text));
 		lv_label_set_text(eq.freqs[i], text);
-		lv_obj_set_width(eq.freqs[i], col + 6);
+		lv_obj_set_width(eq.freqs[i], col + SC(6));
 		lv_obj_set_style_text_align(eq.freqs[i], LV_TEXT_ALIGN_CENTER, 0);
-		lv_obj_set_pos(eq.freqs[i], column_x(i) - (col + 6) / 2, BOARD_HEIGHT - BOTTOM_ROW + 6);
+		lv_obj_set_pos(eq.freqs[i], column_x(i) - (col + SC(6)) / 2, BOARD_HEIGHT - BOTTOM_ROW + SC(6));
 
 		lv_obj_t *k = lv_obj_create(eq.board);
 		lv_obj_remove_style_all(k);
 		lv_obj_set_style_radius(k, LV_RADIUS_CIRCLE, 0);
 		lv_obj_set_style_bg_opa(k, LV_OPA_COVER, 0);
 		lv_obj_set_style_border_opa(k, LV_OPA_COVER, 0);
-		lv_obj_set_style_shadow_width(k, 8, 0);
+		lv_obj_set_style_shadow_width(k, SC(8), 0);
 		lv_obj_set_style_shadow_opa(k, LV_OPA_30, 0);
 		lv_obj_set_style_shadow_color(k, lv_color_black(), 0);
 		lv_obj_set_clickable(k, false);
@@ -592,7 +592,7 @@ static void build_board(lv_obj_t *container) {
 
 static lv_obj_t *round_button(lv_obj_t *parent, const char *text, const lv_image_dsc_t *glyph, int step) {
 	lv_obj_t *b = lv_btn_create(parent);
-	lv_obj_set_size(b, 56, 56);
+	lv_obj_set_size(b, SC(56), SC(56));
 	lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
 	lv_obj_set_style_bg_color(b, theme()->surface_pressed, 0);
 	lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
@@ -622,10 +622,10 @@ static lv_obj_t *round_button(lv_obj_t *parent, const char *text, const lv_image
 
 static void build_band_card(lv_obj_t *container) {
 	eq.band_card = card_create(container);
-	lv_obj_set_height(eq.band_card, 96);
-	lv_obj_set_style_pad_hor(eq.band_card, 18, 0);
+	lv_obj_set_height(eq.band_card, SC(96));
+	lv_obj_set_style_pad_hor(eq.band_card, SC(18), 0);
 	lv_obj_set_style_pad_ver(eq.band_card, 0, 0);
-	lv_obj_set_style_pad_column(eq.band_card, 10, 0);
+	lv_obj_set_style_pad_column(eq.band_card, SC(10), 0);
 	lv_obj_set_flex_flow(eq.band_card, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(eq.band_card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
@@ -634,7 +634,7 @@ static void build_band_card(lv_obj_t *container) {
 	lv_obj_set_flex_grow(text, 1);
 	lv_obj_set_height(text, LV_SIZE_CONTENT);
 	lv_obj_set_flex_flow(text, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_style_pad_row(text, 2, 0);
+	lv_obj_set_style_pad_row(text, SC(2), 0);
 	lv_obj_set_clickable(text, false);
 
 	eq.band_title = lv_label_create(text);

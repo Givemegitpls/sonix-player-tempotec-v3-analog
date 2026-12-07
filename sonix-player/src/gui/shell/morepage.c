@@ -1,5 +1,7 @@
 #include "morepage.h"
 
+#include <stdlib.h>
+
 #include "lvgl/lvgl.h"
 
 #include "src/addon/addon.h"
@@ -27,7 +29,6 @@ static gui_config_t *morepage_cfg;
 // (addons/gearboy, addons/flappybird), and their manifests ask for the places
 // this page used to give them (`order`), so the page looks the same.
 static int build_entries(grid_entry_t *entries, int max) {
-	(void)max;
 	int count = 0;
 	entries[count++] = (grid_entry_t){.label = "dac", .icon = &icon_menu_dac, .target = &dacpage_screen};
 	// An action rather than a screen: the shelf reads the Ebook folder again
@@ -41,7 +42,7 @@ static int build_entries(grid_entry_t *entries, int max) {
 		(grid_entry_t){.label = "file_explorer", .icon = &icon_menu_file_explorer, .action = filespage_open};
 	entries[count++] =
 		(grid_entry_t){.label = "metronome", .icon = &icon_menu_metronome, .target = &metronomepage_screen};
-	count += addon_fill_entries(ADDON_SECTION_MORE, entries + count, ADDON_MAX);
+	count += addon_fill_entries(ADDON_SECTION_MORE, entries + count, max - count);
 	return count;
 }
 
@@ -49,9 +50,14 @@ void morepage_refresh(void) {
 	if (!morepage_grid || !morepage_cfg) {
 		return; // nothing can have changed before the page was built
 	}
-	grid_entry_t entries[4 + ADDON_MAX];
-	int count = build_entries(entries, 4 + ADDON_MAX);
+	int cap = 4 + addon_count();
+	grid_entry_t *entries = cap > 0 ? calloc((size_t)cap, sizeof(*entries)) : NULL;
+	if (!entries) {
+		return;
+	}
+	int count = build_entries(entries, cap);
 	gridpage_set_entries(morepage_grid, morepage_cfg, entries, count, 2, 3, true);
+	free(entries);
 	if (count > 6) {
 		// Four built-in entries fill two thirds of this page; the first addon
 		// puts a fifth under them, so the page has to scroll to be reachable
@@ -66,14 +72,19 @@ void morepage_refresh(void) {
 void morepage_init(gui_config_t *cfg) {
 	morepage_cfg = cfg;
 
-	grid_entry_t entries[4 + ADDON_MAX];
-	int count = build_entries(entries, 4 + ADDON_MAX);
+	int cap = 4 + addon_count();
+	grid_entry_t *entries = cap > 0 ? calloc((size_t)cap, sizeof(*entries)) : NULL;
+	if (!entries) {
+		return;
+	}
+	int count = build_entries(entries, cap);
 
 	// Two columns by three rows, like the Music and Wireless pages, so a tile
 	// here is exactly the size of a tile there. The grid is laid out as full
 	// even with fewer entries, so the only tile sits where it would with six --
 	// top left -- instead of floating in the middle of a page of its own.
 	morepage_grid = gridpage_build(morepage_screen, cfg, entries, count, 2, 3, true);
+	free(entries);
 	if (count > 6) {
 		gridpage_set_scrolling(morepage_grid);
 	}

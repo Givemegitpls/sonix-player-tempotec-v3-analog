@@ -3,6 +3,7 @@
 #include "lvgl/lvgl.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "src/addon/addon.h"
@@ -251,14 +252,19 @@ void music_rebuild_tiles(void) {
 	// addon that asks for a place with `order` still gets it -- gridpage does
 	// that after this list is handed over -- which is how an app that belongs
 	// among the index tiles can be put there on purpose.
-	grid_entry_t entries[MUSIC_TILE_COUNT + ADDON_MAX];
+	int cap = MUSIC_TILE_COUNT + addon_count();
+	grid_entry_t *entries = cap > 0 ? calloc((size_t)cap, sizeof(*entries)) : NULL;
+	if (!entries) {
+		return;
+	}
 	for (int i = 0; i < in_use_n; i++) {
 		entries[i] = TILES[in_use[i]].entry;
 	}
-	int count = in_use_n + addon_fill_entries(ADDON_SECTION_MUSIC, entries + in_use_n, ADDON_MAX);
+	int count = in_use_n + addon_fill_entries(ADDON_SECTION_MUSIC, entries + in_use_n, cap - in_use_n);
 	// Tiles at the size of the other sections' six: past the third row the
 	// page scrolls.
 	gridpage_set_entries(tile_grid, grid_cfg, entries, count, 2, 3, true);
+	free(entries);
 	lv_obj_scroll_to_y(tile_grid, 0, LV_ANIM_OFF);
 }
 

@@ -1,7 +1,7 @@
 # Taking a newer Sonix Player release
 
 The player's source is a fork of
-[Jepl4r/sonix-player](https://github.com/Jepl4r/sonix-player) and this tree
+[Tartarus6/sonix-player](https://github.com/Tartarus6/sonix-player) and this tree
 carries that project's history: an update is a **merge of its release tag**,
 not a patch applied by hand. What follows is the recipe, in the order it has to
 be done, with the places that hurt.
@@ -57,11 +57,31 @@ A clean tree matters: the packer names the build after the tag when HEAD is
 clean, and after an md5 of the diff when it is not.
 
 ```sh
-git remote add upstream https://github.com/Jepl4r/sonix-player.git   # once
+git remote add upstream https://github.com/Tartarus6/sonix-player.git   # once
 git switch -c upstream-<version>
 git fetch upstream tag <version>
 git merge --no-ff <version>
 ```
+
+### If the tree was rebased and lost its upstream ancestry
+
+Upstream moved from `Jepl4r/sonix-player` to `Tartarus6/sonix-player`; the old
+URL is gone. The fork's `main` was once a rebased copy of an `upstream-1.3.0`
+branch, so tag `1.3.0` was not an ancestor of `main` even though the tree
+already carried it (`git merge-base --is-ancestor 1.3.0 main` said no, and the
+naive merge took `1.0.0` as its base and replayed 260 commits). Repair the
+ancestry **once**, without rewriting anything, by recording the tag as a parent
+and keeping the tree as it is:
+
+```sh
+git merge -s ours 1.3.0 -m "Merge tag '1.3.0' (ancestry restored; the tree already carries it)"
+git merge --no-ff <the new tag>       # now the base is 1.3.0: only the new commits come in
+```
+
+`-s ours` does not change a byte of the tree — the content already matched the
+real 1.3.0 merge — it only adds the second parent, so authorship, tags and
+version numbers stay untouched. Never rebase upstream's history; a merge is the
+only operation that keeps both sides' commits as they were written.
 
 ## 2. Resolve the conflicts by group
 

@@ -204,10 +204,11 @@ typedef enum {
 	ADDON_SECTION_WIRELESS = 3,
 } addon_section_t;
 
-// How many addons are read; past this the rest are ignored and the log says
-// so. Sixteen tiles is more than any of the four sections can show without
-// scrolling.
-#define ADDON_MAX 16
+// There is no fixed number of addons: <card>/Addons is read as a folder, one
+// slot at a time, and the scan stops only when the allocator does (it says so
+// in the log). The pages scroll past the six tiles a screen shows, and the
+// pictures are decoded when a tile is first drawn, under a byte budget, so a
+// card full of addons does not cost a card full of bitmaps.
 
 typedef struct {
 	const char *id;

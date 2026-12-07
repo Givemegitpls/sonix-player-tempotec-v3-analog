@@ -1,6 +1,6 @@
 # Sonix Player for the TempoTec V3 Analog
 
-A port of [Sonix Player](https://github.com/Jepl4r/sonix-player) by
+A port of [Sonix Player](https://github.com/Tartarus6/sonix-player) by
 [@Jepl4r](https://github.com/Jepl4r) to the **TempoTec V3 Analog** — the
 2024 `v3_analog` firmware generation (`VERSION.TXT`: `name=v3_analog`,
 `ver=2024-12-24T11:00:26+08:00`), not the later **V3 Blaze**

@@ -1312,9 +1312,9 @@ static lv_obj_t *kb_make_key(lv_obj_t *row, int width, lv_event_cb_t cb, void *u
 	}
 	lv_obj_add_style(btn, &theme_style_card, 0);
 	lv_obj_add_style(btn, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(btn, 10, 0);
+	lv_obj_set_style_radius(btn, SC(10), 0);
 	lv_obj_set_style_border_width(btn, 0, 0);
-	lv_obj_set_style_shadow_width(btn, 2, 0);
+	lv_obj_set_style_shadow_width(btn, SC(2), 0);
 	lv_obj_set_style_shadow_opa(btn, LV_OPA_20, 0);
 	lv_obj_set_style_shadow_color(btn, lv_color_black(), 0);
 	lv_obj_set_style_shadow_offset_y(btn, 1, 0);
@@ -1581,7 +1581,7 @@ static void kb_build_japanese(keyboard_t *kb) {
 	lv_obj_set_style_bg_opa(kb->cand_bar, LV_OPA_COVER, 0);
 	lv_obj_set_style_border_width(kb->cand_bar, 0, 0);
 	lv_obj_set_style_radius(kb->cand_bar, 0, 0);
-	lv_obj_set_style_pad_all(kb->cand_bar, 6, 0);
+	lv_obj_set_style_pad_all(kb->cand_bar, SC(6), 0);
 	lv_obj_set_scrollable(kb->cand_bar, false);
 
 	int next_w = key_w + 14;
@@ -1606,7 +1606,7 @@ static void kb_build_japanese(keyboard_t *kb) {
 		kb->cand_btn[i] = kb_make_key(kb->cand_list, key_w, kb_cand_cb, &kb->cand_refs[i]);
 		lv_obj_set_width(kb->cand_btn[i], LV_SIZE_CONTENT);
 		lv_obj_set_style_min_width(kb->cand_btn[i], key_w, 0);
-		lv_obj_set_style_pad_hor(kb->cand_btn[i], 14, 0);
+		lv_obj_set_style_pad_hor(kb->cand_btn[i], SC(14), 0);
 		kb->cand_label[i] = kb_key_label(kb->cand_btn[i]);
 	}
 	kb_cand_hide(kb);
@@ -1644,7 +1644,7 @@ keyboard_t *keyboard_create(lv_obj_t *parent, int width, int height, lv_obj_t *f
 	lv_obj_set_style_bg_opa(kb->tray, LV_OPA_COVER, 0);
 	lv_obj_set_style_border_width(kb->tray, 0, 0);
 	lv_obj_set_style_radius(kb->tray, 0, 0);
-	lv_obj_set_style_pad_all(kb->tray, 8, 0);
+	lv_obj_set_style_pad_all(kb->tray, SC(8), 0);
 	lv_obj_set_style_pad_gap(kb->tray, 7, 0);
 	lv_obj_set_scrollable(kb->tray, false);
 	lv_obj_set_flex_flow(kb->tray, LV_FLEX_FLOW_COLUMN);
@@ -1796,9 +1796,9 @@ keyboard_t *keyboard_create(lv_obj_t *parent, int width, int height, lv_obj_t *f
 	kb->preview = lv_obj_create(parent);
 	lv_obj_set_size(kb->preview, key_w + 22, row_h + 12);
 	lv_obj_add_style(kb->preview, &theme_style_card, 0);
-	lv_obj_set_style_radius(kb->preview, 12, 0);
+	lv_obj_set_style_radius(kb->preview, SC(12), 0);
 	lv_obj_set_style_border_width(kb->preview, 0, 0);
-	lv_obj_set_style_shadow_width(kb->preview, 14, 0);
+	lv_obj_set_style_shadow_width(kb->preview, SC(14), 0);
 	lv_obj_set_style_shadow_opa(kb->preview, LV_OPA_30, 0);
 	lv_obj_set_style_shadow_color(kb->preview, lv_color_black(), 0);
 	lv_obj_set_style_shadow_offset_y(kb->preview, 3, 0);
@@ -1818,9 +1818,9 @@ keyboard_t *keyboard_create(lv_obj_t *parent, int width, int height, lv_obj_t *f
 	kb->variants = lv_obj_create(parent);
 	lv_obj_set_size(kb->variants, LV_SIZE_CONTENT, row_h + 12);
 	lv_obj_add_style(kb->variants, &theme_style_card, 0);
-	lv_obj_set_style_radius(kb->variants, 12, 0);
+	lv_obj_set_style_radius(kb->variants, SC(12), 0);
 	lv_obj_set_style_border_width(kb->variants, 0, 0);
-	lv_obj_set_style_shadow_width(kb->variants, 14, 0);
+	lv_obj_set_style_shadow_width(kb->variants, SC(14), 0);
 	lv_obj_set_style_shadow_opa(kb->variants, LV_OPA_30, 0);
 	lv_obj_set_style_shadow_color(kb->variants, lv_color_black(), 0);
 	lv_obj_set_style_shadow_offset_y(kb->variants, 3, 0);
@@ -1833,7 +1833,7 @@ keyboard_t *keyboard_create(lv_obj_t *parent, int width, int height, lv_obj_t *f
 	for (int i = 0; i < KB_LAYOUT_MAX_VARIANTS; i++) {
 		kb->variant_cell[i] = lv_obj_create(kb->variants);
 		lv_obj_set_size(kb->variant_cell[i], key_w, lv_pct(100));
-		lv_obj_set_style_radius(kb->variant_cell[i], 8, 0);
+		lv_obj_set_style_radius(kb->variant_cell[i], SC(8), 0);
 		lv_obj_set_style_border_width(kb->variant_cell[i], 0, 0);
 		lv_obj_set_style_bg_opa(kb->variant_cell[i], LV_OPA_TRANSP, 0);
 		lv_obj_set_style_pad_all(kb->variant_cell[i], 0, 0);

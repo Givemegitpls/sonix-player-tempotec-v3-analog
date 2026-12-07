@@ -454,6 +454,36 @@ int alsa_set_control(const char *name, long value) {
 	return err;
 }
 
+// Whether the card publishes a mixer control of this name. A driver that has no
+// such control answers -ENOENT from snd_ctl_elem_info(); that is how a board
+// without a DSD switch is told apart from one with it, without writing a value
+// first and hoping the write was what switched something.
+static bool alsa_has_control(const char *name) {
+	snd_ctl_t *ctl;
+	snd_ctl_elem_id_t *id;
+	snd_ctl_elem_info_t *info;
+	int err;
+
+	alsa_wait_output_reinit();
+
+	err = snd_ctl_open(&ctl, mixer_card_name(), 0);
+	if (err < 0) {
+		return false;
+	}
+
+	snd_ctl_elem_id_alloca(&id);
+	snd_ctl_elem_info_alloca(&info);
+
+	snd_ctl_elem_id_set_interface(id, SND_CTL_ELEM_IFACE_MIXER);
+	snd_ctl_elem_id_set_name(id, name);
+	snd_ctl_elem_info_set_id(info, id);
+
+	err = snd_ctl_elem_info(ctl, info);
+
+	snd_ctl_close(ctl);
+	return err >= 0;
+}
+
 // Whether the model names a second, separately opened output -- the optical
 // card on the V3 Analog (sysinfo.h). When it does, the route table below picks
 // between two cards, not just between two mixer values.
@@ -548,8 +578,19 @@ void set_dac_filter(int filter) {
 	if (filter == current_filter) {
 		return; // same reasoning as the output switch: never poke it idly
 	}
+	// The write is logged as what it is: the driver's get side answers 0
+	// whatever was written (measured), so a successful write is the only
+	// evidence there is, and a refused one must not look like a change.
+	//
+	// No soft mute around it, deliberately: the register write under a running
+	// stream is a short click, and that was chosen over a muted gap -- the
+	// owner's call, 2026-12-07.
+	int err = alsa_set_control("Digital Filter", filter);
+	if (err < 0) {
+		fprintf(stderr, "dac: cannot set the digital filter to %d: %s\n", filter, snd_strerror(err));
+		return;
+	}
 	current_filter = filter;
-	alsa_set_control("Digital Filter", filter);
 	printf("set dac filter to %d\n", filter);
 }
 
@@ -613,8 +654,30 @@ int get_dac_nos(void) { return current_nos < 0 ? 0 : current_nos; }
 // So it goes on before the stream is opened and off again the moment the track
 // ends. Never left on: the next track is ordinary PCM and the DAC would sit
 // waiting for markers that never come.
+//
+// The AK4493 board has no DOP_EN at all -- its mixer publishes six controls
+// (volume L/R, gain, soft mute, digital filter) and nothing that puts the codec
+// into DSD, which the ak4493 driver only does at a sysclk of 2.82..22.58 MHz,
+// never at the 176.4/352.8/705.6 kHz a DoP stream runs at. Measured on the
+// device; alsa_dac_has_dop() is that answer in code, and audio.c sends DSD
+// through the decoder's DSD-to-PCM filter where it is false.
 // ---------------------------------------------------------------------------
 static int current_dop = -1;
+
+bool alsa_dac_has_dop(void) {
+	// Per card, because the optical output is another card and may differ.
+	static char card[16];
+	static int answer = -1;
+	const char *now = mixer_card_name();
+	if (answer < 0 || strcmp(card, now) != 0) {
+		snprintf(card, sizeof(card), "%s", now);
+		answer = alsa_has_control("DOP_EN") ? 1 : 0;
+		if (!answer) {
+			fprintf(stderr, "dac: %s has no DOP_EN -- DoP is not possible on this output\n", now);
+		}
+	}
+	return answer != 0;
+}
 
 // ---------------------------------------------------------------------------
 // DSD gain compensation
@@ -756,8 +819,21 @@ void set_dac_dop(int enabled) {
 	if (enabled == current_dop) {
 		return;
 	}
+	if (!alsa_dac_has_dop()) {
+		// No switch on this card: there is no mode to enter, and the stream is
+		// plain PCM by the time it gets here (output_can_do_dsd() in audio.c).
+		current_dop = enabled;
+		return;
+	}
+	int err = alsa_set_control("DOP_EN", enabled);
+	if (err < 0) {
+		// Nothing was switched: say so instead of logging a mode the codec never
+		// entered. current_dop stays where it was, so the attenuation below is
+		// not moved for a mode that is not in force either.
+		fprintf(stderr, "dac: DoP %s failed: %s\n", enabled ? "on" : "off", snd_strerror(err));
+		return;
+	}
 	current_dop = enabled;
-	alsa_set_control("DOP_EN", enabled);
 	printf("set dac DoP to %d\n", enabled);
 
 	// The attenuation the DAC should be at is not the same on the two sides of

@@ -83,6 +83,13 @@ int get_dac_nos(void);
 void set_dac_dop(int enabled);
 int get_dac_dop(void);
 
+// Whether this output's sound card has a DSD mode at all -- the "DOP_EN"
+// switch. The AK4493 board has no such control (six mixer controls, none of
+// them DOP_EN, measured on the device), so DoP words would reach a codec that
+// reads them as PCM. False is what sends DSD through the decoder's own
+// DSD-to-PCM filter instead (audio.c).
+bool alsa_dac_has_dop(void);
+
 // DSD gain compensation, 0..6, where the number is the compensation in dB and
 // 0 is none.
 //

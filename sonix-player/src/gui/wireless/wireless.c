@@ -1,5 +1,7 @@
 #include "wireless.h"
 
+#include <stdlib.h>
+
 #include "lvgl/lvgl.h"
 
 #include "src/addon/addon.h"
@@ -40,9 +42,14 @@ void wireless_refresh(void) {
 	if (!wireless_grid || !wireless_cfg) {
 		return; // nothing can have changed before the page was built
 	}
-	grid_entry_t entries[6 + ADDON_MAX];
-	int count = build_entries(entries, 6 + ADDON_MAX);
+	int cap = 6 + addon_count();
+	grid_entry_t *entries = cap > 0 ? calloc((size_t)cap, sizeof(*entries)) : NULL;
+	if (!entries) {
+		return;
+	}
+	int count = build_entries(entries, cap);
 	gridpage_set_entries(wireless_grid, wireless_cfg, entries, count, 2, 3, true);
+	free(entries);
 	if (count > 6) {
 		gridpage_set_scrolling(wireless_grid);
 	} else {
@@ -54,14 +61,19 @@ void wireless_refresh(void) {
 void wireless_init(gui_config_t *cfg) {
 	wireless_cfg = cfg;
 
-	grid_entry_t entries[6 + ADDON_MAX];
-	int count = build_entries(entries, 6 + ADDON_MAX);
+	int cap = 6 + addon_count();
+	grid_entry_t *entries = cap > 0 ? calloc((size_t)cap, sizeof(*entries)) : NULL;
+	if (!entries) {
+		return;
+	}
+	int count = build_entries(entries, cap);
 
 	// Two columns and three rows' worth of tile, like the Music section, so a
 	// tile here is exactly the size of a tile there. Six entries fill the grid
 	// exactly; an addon on this page starts a second one below, and the page
 	// scrolls to it.
 	wireless_grid = gridpage_build(wireless_screen, cfg, entries, count, 2, 3, true);
+	free(entries);
 	if (count > 6) {
 		gridpage_set_scrolling(wireless_grid);
 	}

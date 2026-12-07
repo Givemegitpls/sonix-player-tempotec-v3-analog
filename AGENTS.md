@@ -70,7 +70,7 @@ tools/history.sh snaps                  # file-state snapshots (unreferenced git
   without it -- `sonix-player/tools/scale_gui.py` finds the bare literals in layout calls, and the `#define`d
   sizes at the top of each page have to be wrapped by hand. Nulls, counts, milliseconds and
   percentages are not sizes.
-- The player's source follows upstream `Jepl4r/sonix-player`: an update is `git merge <tag>`,
+- The player's source follows upstream `Tartarus6/sonix-player`: an update is `git merge <tag>`,
   not a hand-applied diff. `docs/UPDATING.md` is the recipe, and the invariants it lists
   (`SET_SLEEP` instead of `FB_BLANK_POWERDOWN`, one framebuffer page and the pan, card 1,
   glibc 2.16, `/dev/mtd5` is `/data`, BlueZ 5) must survive every merge.

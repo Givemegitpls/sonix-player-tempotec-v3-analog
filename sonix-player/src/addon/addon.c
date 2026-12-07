@@ -100,11 +100,23 @@ typedef struct {
 	char owns_path[SERVICE_PREFIX_MAX * 96];
 	char cache_path[128];
 
-	// Where the tile's picture comes from: decoded into ARGB8888 of our own,
-	// or the compiled-in fallback. `icon` is what the caller hands to
-	// lv_image_set_src().
-	lv_image_dsc_t art;
+	// Where the tile's picture comes from. `icon_name` is the file in the
+	// addon's folder; the PNG is decoded into `art` the first time a tile is
+	// drawn and evicted again when the icon cache is full (addon_icon_draw),
+	// so a card full of addons costs a few pictures, not one each. `icon` is
+	// what the caller hands to lv_image_set_src(): the fallback until `art`
+	// has data, `art` after. `icon_obj` is the image that last asked for it,
+	// so an evicted picture can be taken off that object.
+	char icon_name[128];
+	cover_image_t art; // decoded in the display format at ADDON_ICON_BOX
 	const lv_image_dsc_t *icon;
+	lv_obj_t *icon_obj;
+	bool icon_failed; // decoded once and could not be: not worth a read per draw
+	bool icon_pending; // an lv_async_call is queued to decode and set the src
+
+	// The tile's callback. It lives in the slot, not in a table the scan
+	// rebuilds, because a grid keeps the pointer for as long as it exists.
+	grid_action_t action;
 
 	// The library, once the tile has been tapped.
 	bool loaded;
@@ -132,10 +144,24 @@ typedef struct {
 	bool leave_refused;
 } addon_slot_t;
 
-static addon_slot_t slots[ADDON_MAX];
+// The registry: as many addons as the card carries and memory allows. Slots are
+// allocated one by one and never moved, because the grids keep pointers into
+// them (the tile callback, the icon); the pointer array is what grows.
+static addon_slot_t **slots;
 static int slot_count;
-static addon_info_t info[ADDON_MAX]; // what addon_get() hands out
-static grid_action_t tile_actions[ADDON_MAX]; // lives as long as the grids do
+static int slot_cap;
+static addon_info_t *info; // what addon_get() hands out
+
+// Decoded addon icons, oldest first, and their total. The picture is small but
+// not free (about 21 KB at this panel's SC(111) box), and a card can carry
+// dozens of addons, so only a budget's worth is kept and the oldest goes first.
+// See addon_icon_draw().
+#define ADDON_ICON_CACHE_BYTES (256 * 1024)
+static addon_slot_t **decoded;
+static int decoded_count;
+static int decoded_cap;
+static size_t decoded_bytes;
+
 static sonix_addon_host_t host;
 
 // What the folder was scanned with, so that a card arriving later can be read
@@ -333,7 +359,11 @@ out:
 // towards black, which is a dark fringe around every glyph at tile size.
 // ---------------------------------------------------------------------------
 
-#define ADDON_ICON_MAX_SOURCE_PIXELS (4096 * 4096)
+// A tile draws the picture at ADDON_ICON_BOX (74px here), so a source much
+// larger than this is somebody re-using a 4K wallpaper: it would cost the
+// transient RGBA four bytes a pixel (a megabyte at this cap) on a device whose
+// free memory is about that. Refused with a log, and the fallback is drawn.
+#define ADDON_ICON_MAX_SOURCE_PIXELS (512 * 512)
 
 typedef struct {
 	uint8_t r, g, b, a;
@@ -417,36 +447,58 @@ static bool icon_pack(const uint8_t *rgba, int sw, int sh, int box, lv_image_dsc
 	return true;
 }
 
-static void icon_load(addon_slot_t *slot, const char *name) {
+// Remembers the picture's name; the decode waits for a tile to be drawn
+// (addon_icon_draw), so a scan of a card with dozens of addons reads manifests
+// and nothing else.
+static void icon_remember(addon_slot_t *slot, const char *name) {
 	slot->icon = fallback_icon();
-	if (!name || !name[0]) {
-		return;
+	snprintf(slot->icon_name, sizeof(slot->icon_name), "%s", name && name[0] ? name : "icon.png");
+}
+
+// Decodes the remembered picture into ARGB8888 at the size a tile draws it.
+static bool icon_decode(addon_slot_t *slot) {
+	if (slot->art.pixels) {
+		return true;
+	}
+	if (slot->icon_failed) {
+		return false;
 	}
 
 	char path[ADDON_PATH_MAX];
-	snprintf(path, sizeof(path), "%s/%s", slot->dir, name);
+	snprintf(path, sizeof(path), "%s/%s", slot->dir, slot->icon_name);
 
 	FILE *f = fopen(path, "rb");
 	if (!f) {
-		return;
+		return false;
 	}
 	if (fseek(f, 0, SEEK_END) != 0) {
 		fclose(f);
-		return;
+		return false;
 	}
 	long len = ftell(f);
 	// An icon that is a megabyte is somebody's mistake, not a tile.
 	if (len <= 0 || len > (long)(4 * 1024 * 1024) || fseek(f, 0, SEEK_SET) != 0) {
 		fclose(f);
-		return;
+		return false;
 	}
 	uint8_t *data = malloc((size_t)len);
 	if (!data) {
 		fclose(f);
-		return;
+		return false;
 	}
 	bool ok = fread(data, 1, (size_t)len, f) == (size_t)len;
 	fclose(f);
+
+	// Refuse an oversized source before stb_image allocates four bytes a pixel
+	// for it: the dimensions are in the header, and the decode is the expensive
+	// part.
+	int probe_w = 0, probe_h = 0, probe_c = 0;
+	if (ok && stbi_info_from_memory(data, (int)len, &probe_w, &probe_h, &probe_c) &&
+		(long long)probe_w * probe_h > ADDON_ICON_MAX_SOURCE_PIXELS) {
+		fprintf(stderr, "addon: %s/%s is %dx%d, too large for a tile\n", slot->id, slot->icon_name, probe_w, probe_h);
+		free(data);
+		return false;
+	}
 
 	int w = 0, h = 0, channels = 0;
 	uint8_t *rgba = NULL;
@@ -456,22 +508,161 @@ static void icon_load(addon_slot_t *slot, const char *name) {
 	free(data);
 
 	if (!rgba) {
-		fprintf(stderr, "addon: %s/%s is not a picture this player decodes\n", slot->id, name);
-		return;
+		fprintf(stderr, "addon: %s/%s is not a picture this player decodes\n", slot->id, slot->icon_name);
+		return false;
 	}
 	if ((long long)w * h > ADDON_ICON_MAX_SOURCE_PIXELS) {
-		fprintf(stderr, "addon: %s/%s is %dx%d, too large for a tile\n", slot->id, name, w, h);
+		fprintf(stderr, "addon: %s/%s is %dx%d, too large for a tile\n", slot->id, slot->icon_name, w, h);
 		stbi_image_free(rgba);
-		return;
+		return false;
 	}
 
-	if (!icon_pack(rgba, w, h, ADDON_ICON_BOX, &slot->art)) {
-		fprintf(stderr, "addon: %s/%s could not be scaled\n", slot->id, name);
+	if (!icon_pack(rgba, w, h, ADDON_ICON_BOX, &slot->art.dsc)) {
+		fprintf(stderr, "addon: %s/%s could not be scaled\n", slot->id, slot->icon_name);
 	}
 	stbi_image_free(rgba);
 
-	if (slot->art.data) {
-		slot->icon = &slot->art;
+	// The descriptor's data is the picture; cover_image_t names it too, so the
+	// eviction path has one pointer to free.
+	slot->art.pixels = (uint8_t *)slot->art.dsc.data;
+	if (slot->art.pixels) {
+		slot->icon = &slot->art.dsc;
+		return true;
+	}
+	slot->icon_failed = true;
+	return false;
+}
+
+// Drops one decoded picture: the data goes, the slot goes back to the fallback,
+// and the tile that asked for it (if it still exists) is told to draw the
+// fallback rather than freed memory.
+static void icon_forget(addon_slot_t *slot) {
+	if (!slot->art.pixels) {
+		return;
+	}
+	free(slot->art.pixels);
+	memset(&slot->art, 0, sizeof(slot->art));
+	slot->icon = fallback_icon();
+	if (slot->icon_obj) {
+		lv_image_set_src(slot->icon_obj, fallback_icon());
+	}
+}
+
+static void icon_cache_drop_oldest(void) {
+	if (decoded_count < 1) {
+		return;
+	}
+	addon_slot_t *slot = decoded[0];
+	for (int i = 0; i + 1 < decoded_count; i++) {
+		decoded[i] = decoded[i + 1];
+	}
+	decoded_count--;
+	decoded_bytes -= slot->art.dsc.data_size;
+	icon_forget(slot);
+}
+
+// Makes `slot` the newest decoded picture and drops the oldest until the
+// budget holds. Called on every draw, so an icon that is on screen stays.
+static void icon_cache_touch(addon_slot_t *slot) {
+	if (!slot->art.pixels) {
+		return;
+	}
+	for (int i = 0; i < decoded_count; i++) {
+		if (decoded[i] == slot) {
+			for (int j = i; j + 1 < decoded_count; j++) {
+				decoded[j] = decoded[j + 1];
+			}
+			decoded_count--;
+			decoded_bytes -= slot->art.dsc.data_size;
+			break;
+		}
+	}
+	if (decoded_count == decoded_cap) {
+		int cap = decoded_cap ? decoded_cap * 2 : 16;
+		addon_slot_t **grown = realloc(decoded, (size_t)cap * sizeof(*grown));
+		if (!grown) {
+			return; // not tracked, but the picture is valid: it stays
+		}
+		decoded = grown;
+		decoded_cap = cap;
+	}
+	decoded[decoded_count++] = slot;
+	decoded_bytes += slot->art.dsc.data_size;
+	while (decoded_bytes > ADDON_ICON_CACHE_BYTES && decoded_count > 1) {
+		icon_cache_drop_oldest();
+	}
+	if (getenv("SONIX_ADDON_DEBUG")) {
+		fprintf(stderr, "addon: icon %s %ux%u, cache %zu bytes in %d\n", slot->id, slot->art.dsc.header.w,
+				slot->art.dsc.header.h, decoded_bytes, decoded_count);
+	}
+}
+
+// The tile carrying this picture is gone; forget it, so a cache eviction does
+// not set a src on a deleted object.
+static void addon_icon_gone(void *user) {
+	addon_slot_t *slot = user;
+	if (slot) {
+		slot->icon_obj = NULL;
+		slot->icon_pending = false;
+	}
+}
+
+// Is this slot still in the registry? An async call can outlive the scan that
+// dropped it (a card left while a tile was waiting to be drawn), and the
+// pointer comparison is safe where dereferencing it would not be.
+static bool slot_registered(const addon_slot_t *slot) {
+	for (int i = 0; i < slot_count; i++) {
+		if (slots[i] == slot) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Decodes and sets the picture outside LVGL's render pass. Setting a src
+// invalidates the object, and LVGL refuses that while rendering (the assert in
+// lv_refr.c); the draw hook therefore only asks for this to run.
+static void addon_icon_apply(void *user) {
+	addon_slot_t *slot = user;
+	if (!slot_registered(slot)) {
+		return;
+	}
+	slot->icon_pending = false;
+	if (!slot->icon_obj) {
+		return;
+	}
+	if (!icon_decode(slot)) {
+		lv_image_set_src(slot->icon_obj, fallback_icon());
+		return;
+	}
+	icon_cache_touch(slot); // may evict older pictures, all outside the render
+	if (slot->icon_obj) {
+		lv_image_set_src(slot->icon_obj, &slot->art.dsc);
+	}
+}
+
+// The tile's picture, decoded on the first draw (gridpage's icon_draw hook).
+// Called during LVGL's draw of that image: no src is changed here, only the
+// decode is queued, one call per slot.
+static void addon_icon_draw(lv_obj_t *image, void *user) {
+	addon_slot_t *slot = user;
+	if (!slot || !image) {
+		return;
+	}
+	slot->icon_obj = image;
+	const lv_image_dsc_t *want = slot->art.pixels ? &slot->art.dsc : fallback_icon();
+	if (lv_image_get_src(image) == want && (slot->art.pixels || slot->icon_failed || slot->icon_pending)) {
+		// Nothing to do: already decoded and drawn, or already asked for, or
+		// known bad (the fallback is what is showing).
+		return;
+	}
+	if (slot->icon_pending) {
+		return;
+	}
+	slot->icon_pending = true;
+	if (lv_async_call(addon_icon_apply, slot) != LV_RESULT_OK) {
+		// The card has already drawn the fallback; the next draw asks again.
+		slot->icon_pending = false;
 	}
 }
 
@@ -547,14 +738,31 @@ static void drop_pending_calls(const sonix_addon_stop_t *stop) {
 	}
 }
 
-static void registry_clear(void) {	for (int i = 0; i < slot_count; i++) {
-		if (slots[i].art.data) {
-			free((void *)slots[i].art.data);
+// Forgets every addon: the slots and whichever pictures are still decoded.
+// Called when the card leaves and before a new scan; a library still mapped is
+// the caller's problem (addon_unload() first), as it always was.
+static void registry_clear(void) {
+	for (int i = 0; i < slot_count; i++) {
+		addon_slot_t *slot = slots[i];
+		if (!slot) {
+			continue;
 		}
+		if (slot->art.pixels) {
+			free((void *)slot->art.pixels);
+		}
+		free(slot);
 	}
+	free(slots);
+	slots = NULL;
 	slot_count = 0;
-	memset(slots, 0, sizeof(slots));
-	memset(info, 0, sizeof(info));
+	slot_cap = 0;
+	free(info);
+	info = NULL;
+	free(decoded);
+	decoded = NULL;
+	decoded_count = 0;
+	decoded_cap = 0;
+	decoded_bytes = 0;
 }
 
 // 1 and 2 of the contract: away from the addon, and out of everything that still
@@ -627,7 +835,7 @@ bool addon_unload(int index) {
 	if (index < 0 || index >= slot_count) {
 		return false;
 	}
-	addon_slot_t *slot = &slots[index];
+	addon_slot_t *slot = slots[index];
 	if (!slot->loaded) {
 		return true; // never opened: nothing is mapped, nothing runs
 	}
@@ -667,7 +875,7 @@ bool addon_unload(int index) {
 // library whose worker is still running is a crash, and a tile that stops working
 // because the user changed pages is worse than the memory.
 static bool addon_unload_on_leave(int index) {
-	addon_slot_t *slot = &slots[index];
+	addon_slot_t *slot = slots[index];
 	if (!slot->loaded) {
 		return true;
 	}
@@ -706,7 +914,7 @@ static void offstage_scan(void) {
 
 	lv_obj_t *active = lv_screen_active();
 	for (int i = 0; i < slot_count; i++) {
-		addon_slot_t *slot = &slots[i];
+		addon_slot_t *slot = slots[i];
 		if (!slot->loaded || slot->is_service || !slot->unload_on_leave || slot->leave_refused) {
 			continue;
 		}
@@ -765,12 +973,37 @@ static bool slot_files_current(const addon_slot_t *slot) {
 // The scan
 // ---------------------------------------------------------------------------
 
+// A slot for a folder that is about to be read. Slots are allocated one at a
+// time and never move, because a grid keeps pointers into them; NULL means
+// memory is out, which is the registry's only ceiling.
+static addon_slot_t *slot_new(void) {
+	if (slot_count == slot_cap) {
+		int cap = slot_cap ? slot_cap * 2 : 16;
+		addon_slot_t **grown = realloc(slots, (size_t)cap * sizeof(*grown));
+		if (!grown) {
+			return NULL;
+		}
+		slots = grown;
+		slot_cap = cap;
+	}
+	addon_slot_t *slot = calloc(1, sizeof(*slot));
+	if (!slot) {
+		return NULL;
+	}
+	slots[slot_count] = slot;
+	return slot;
+}
+
 static void slot_read(const char *sd_root, const char *entry_name) {
-	addon_slot_t *slot = &slots[slot_count];
+	addon_slot_t *slot = slot_new();
+	if (!slot) {
+		fprintf(stderr, "addon: out of memory for the registry; the rest of the folder is not read\n");
+		return;
+	}
 
 	if (strlen(entry_name) >= sizeof(slot->id)) {
 		fprintf(stderr, "addon: '%s' is a longer name than an addon can have\n", entry_name);
-		return;
+		goto drop;
 	}
 	snprintf(slot->id, sizeof(slot->id), "%s", entry_name);
 	snprintf(slot->dir, sizeof(slot->dir), "%s/Addons/%s", sd_root, entry_name);
@@ -778,7 +1011,7 @@ static void slot_read(const char *sd_root, const char *entry_name) {
 	char path[ADDON_PATH_MAX];
 	snprintf(path, sizeof(path), "%s/addon.json", slot->dir);
 	if (!manifest_read(path, slot)) {
-		return;
+		goto drop;
 	}
 	file_id_read(path, &slot->manifest_id);
 
@@ -787,7 +1020,7 @@ static void slot_read(const char *sd_root, const char *entry_name) {
 	snprintf(path, sizeof(path), "%s/addon.so", slot->dir);
 	if (!file_exists(path)) {
 		fprintf(stderr, "addon: %s has no addon.so\n", slot->id);
-		return;
+		goto drop;
 	}
 	// Remembered now, so that a tap later can tell whether the file it is about
 	// to dlopen() is still this one.
@@ -801,7 +1034,8 @@ static void slot_read(const char *sd_root, const char *entry_name) {
 	}
 
 	// The manifest may name its picture; icon.png is what it is called when it
-	// does not say.
+	// does not say. The picture itself is not opened here -- icon_remember()
+	// keeps the name, and a tile decodes it when it is first drawn.
 	char icon_name[128] = "icon.png";
 	char manifest[ADDON_MANIFEST_MAX];
 	snprintf(path, sizeof(path), "%s/addon.json", slot->dir);
@@ -815,18 +1049,27 @@ static void slot_read(const char *sd_root, const char *entry_name) {
 			json_free(&doc);
 		}
 	}
-	icon_load(slot, icon_name);
+	icon_remember(slot, icon_name);
 
 	slot->present = true;
 	fprintf(stderr, "addon: %s%s '%s' (%s)\n", slot->id, slot->version[0] ? " " : "", slot->title,
 			section_name(slot->section));
 	slot_count++;
+	return;
+
+drop:
+	slots[slot_count] = NULL;
+	free(slot);
 }
 
 // A second scan does not carry libraries over: a scan happens because the card
 // changed (insert, or a card that came back), and a library mapped from the
 // previous mount is exactly what must not survive it. The tiles keep their
 // place; the code is opened again on the next tap.
+static int entry_name_cmp(const void *a, const void *b) {
+	return strcasecmp(*(const char *const *)a, *(const char *const *)b);
+}
+
 void addon_scan(const gui_config_t *cfg) {
 	if (!cfg || !cfg->sd_root_path || !cfg->sd_root_path[0]) {
 		return; // no card, no place to look: what the registry holds stays
@@ -846,20 +1089,9 @@ void addon_scan(const gui_config_t *cfg) {
 		return;
 	}
 
-	int previous = slot_count;
-
-	// The pictures of the previous scan are ours alone: the icon is an
-	// lv_image_dsc_t whose data came from calloc() in icon_pack(), and the icon
+	// Whichever pictures are still decoded belong to the previous registry; the
 	// pointers the pages hold are about to be dropped anyway.
-	for (int i = 0; i < previous; i++) {
-		if (slots[i].art.data) {
-			free((void *)slots[i].art.data);
-		}
-	}
-
-	slot_count = 0;
-	memset(slots, 0, sizeof(slots));
-	memset(info, 0, sizeof(info));
+	registry_clear();
 
 	// Kept for addon_card_changed(): the panel does not change while the player
 	// runs, and the mount point may (a card under another firmware name).
@@ -884,8 +1116,14 @@ void addon_scan(const gui_config_t *cfg) {
 	host.sd_root = scanned_root;
 	host.cfg = &scanned_cfg;
 
+	// The names first, sorted, so which addons are read and in what order does
+	// not depend on the filesystem's own ordering. There is no ceiling here:
+	// slots cost a little memory each and the allocation is the only limit.
+	char **names = NULL;
+	int name_count = 0;
+	int name_cap = 0;
 	struct dirent *e;
-	while ((e = readdir(d)) != NULL && slot_count < ADDON_MAX) {
+	while ((e = readdir(d)) != NULL) {
 		if (e->d_name[0] == '.') {
 			continue;
 		}
@@ -895,20 +1133,49 @@ void addon_scan(const gui_config_t *cfg) {
 		if (stat(sub, &st) != 0 || !S_ISDIR(st.st_mode)) {
 			continue;
 		}
-		slot_read(scanned_root, e->d_name);
+		if (name_count == name_cap) {
+			int cap = name_cap ? name_cap * 2 : 16;
+			char **grown = realloc(names, (size_t)cap * sizeof(*grown));
+			if (!grown) {
+				break;
+			}
+			names = grown;
+			name_cap = cap;
+		}
+		char *copy = strdup(e->d_name);
+		if (!copy) {
+			break;
+		}
+		names[name_count++] = copy;
 	}
 	closedir(d);
 
+	if (name_count > 1) {
+		qsort(names, (size_t)name_count, sizeof(*names), entry_name_cmp);
+	}
+	for (int i = 0; i < name_count; i++) {
+		slot_read(scanned_root, names[i]);
+		free(names[i]);
+	}
+	free(names);
+
+	if (slot_count > 0) {
+		info = calloc((size_t)slot_count, sizeof(*info));
+		if (!info) {
+			fprintf(stderr, "addon: out of memory for %d info entries\n", slot_count);
+			return;
+		}
+	}
 	for (int i = 0; i < slot_count; i++) {
-		info[i].id = slots[i].id;
-		info[i].title = slots[i].title;
-		info[i].section = slots[i].section;
-		info[i].icon = slots[i].icon;
-		info[i].order = slots[i].order;
-		info[i].is_service = slots[i].is_service;
-		info[i].owns_count = slots[i].owns_count;
-		info[i].owns_paths = slots[i].owns_paths;
-		info[i].cache_path = slots[i].cache_path[0] ? slots[i].cache_path : NULL;
+		info[i].id = slots[i]->id;
+		info[i].title = slots[i]->title;
+		info[i].section = slots[i]->section;
+		info[i].icon = slots[i]->icon;
+		info[i].order = slots[i]->order;
+		info[i].is_service = slots[i]->is_service;
+		info[i].owns_count = slots[i]->owns_count;
+		info[i].owns_paths = slots[i]->owns_paths;
+		info[i].cache_path = slots[i]->cache_path[0] ? slots[i]->cache_path : NULL;
 	}
 }
 
@@ -977,7 +1244,7 @@ bool addon_card_gone(void) {
 int addon_count(void) { return slot_count; }
 
 const addon_info_t *addon_get(int index) {
-	if (index < 0 || index >= slot_count) {
+	if (!info || index < 0 || index >= slot_count) {
 		return NULL;
 	}
 	return &info[index];
@@ -988,20 +1255,20 @@ void sonix_addon_own_screen(const char *id, lv_obj_t *screen) {
 		return;
 	}
 	for (int i = 0; i < slot_count; i++) {
-		if (strcmp(slots[i].id, id) != 0) {
+		if (strcmp(slots[i]->id, id) != 0) {
 			continue;
 		}
-		for (int s = 0; s < slots[i].screen_count; s++) {
-			if (slots[i].screens[s] == screen) {
+		for (int s = 0; s < slots[i]->screen_count; s++) {
+			if (slots[i]->screens[s] == screen) {
 				return; // registered twice: the list is a set
 			}
 		}
-		if (slots[i].screen_count >= ADDON_SCREENS_MAX) {
+		if (slots[i]->screen_count >= ADDON_SCREENS_MAX) {
 			fprintf(stderr, "addon: %s owns more than %d screens; '%p' will not be unloaded\n", id,
 					ADDON_SCREENS_MAX, (void *)screen);
 			return;
 		}
-		slots[i].screens[slots[i].screen_count++] = screen;
+		slots[i]->screens[slots[i]->screen_count++] = screen;
 		return;
 	}
 	fprintf(stderr, "addon: '%s' registered a screen but is not in the registry\n", id);
@@ -1146,7 +1413,7 @@ bool addon_open(int index) {
 	if (index < 0 || index >= slot_count) {
 		return false;
 	}
-	addon_slot_t *slot = &slots[index];
+	addon_slot_t *slot = slots[index];
 
 	if (slot->unload_refused) {
 		// Its stop() said a thread was still inside the library, so the mapping
@@ -1199,18 +1466,22 @@ int addon_fill_entries(addon_section_t section, void *entries, int max) {
 	grid_entry_t *out = entries;
 	int n = 0;
 	for (int i = 0; i < slot_count && n < max; i++) {
-		if (slots[i].section != section) {
+		addon_slot_t *slot = slots[i];
+		if (slot->section != section) {
 			continue;
 		}
-		tile_actions[i].fn = addon_tile_cb;
-		tile_actions[i].arg = (void *)(intptr_t)i;
+		slot->action.fn = addon_tile_cb;
+		slot->action.arg = (void *)(intptr_t)i;
 		grid_entry_t entry = {
-			.label = slots[i].title,
-			.icon = slots[i].icon,
+			.label = slot->title,
+			.icon = slot->icon, // the fallback, until a tile draws it
 			.target = NULL,
 			.action = NULL,
-			.action_user = &tile_actions[i],
-			.order = slots[i].order,
+			.action_user = &slot->action,
+			.order = slot->order,
+			.icon_draw = addon_icon_draw,
+			.icon_user = slot,
+			.icon_gone = addon_icon_gone,
 		};
 		out[n++] = entry;
 	}

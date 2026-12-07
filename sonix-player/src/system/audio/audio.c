@@ -532,6 +532,18 @@ static volatile bool paused_release_wanted;
 
 bool audio_output_is_bluetooth(void) { return output_is_bluetooth(); }
 
+// Whether DSD can leave untouched on this output: DoP needs a sound card that
+// switches its codec into DSD, and only the "DOP_EN" control does that. This
+// board's AK4493 has none (alsa_dac_has_dop(), measured on the device), and a
+// Bluetooth link is PCM by nature -- both get the decoder's DSD-to-PCM filter
+// instead of words a codec would read as audio.
+static bool output_can_do_dsd(void) {
+	if (output_is_bluetooth()) {
+		return false;
+	}
+	return alsa_dac_has_dop();
+}
+
 // ---------------------------------------------------------------------------
 // "Dissolvenza": the volume ramp at each end of a track.
 //
@@ -3396,8 +3408,17 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 		return;
 	}
 
-	// Headphones have no DSD mode to switch into: DSD goes to them as PCM.
-	bool dsd_as_pcm = decoder_passthrough(dec) && output_is_bluetooth() && decoder_dsd_to_pcm(dec);
+	// DSD leaves untouched only where the output has a DSD mode to switch into.
+	// Bluetooth never does, and neither does this board's sound card: the
+	// AK4493 driver enters DSD from a sysclk of 2.82 MHz and up, while a DoP
+	// stream runs at 176.4/352.8/705.6 kHz, so the DAC would read the marker
+	// words as PCM. Both are filtered to 176.4 kHz PCM by the decoder instead --
+	// the same fallback the stock player calls "recover to D2P".
+	bool dsd_as_pcm = decoder_passthrough(dec) && !output_can_do_dsd() && decoder_dsd_to_pcm(dec);
+	if (dsd_as_pcm) {
+		fprintf(stderr, "audio: DSD goes out as PCM -- %s has no DSD mode\n",
+				output_is_bluetooth() ? "the Bluetooth link" : "this output's sound card");
+	}
 
 	int channels = decoder_channels(dec);
 	int sample_rate = decoder_sample_rate(dec);
@@ -3424,8 +3445,10 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 	decimator_t decim;
 	int decim_factor = bluetooth_decimation(sample_rate, channels, out_bits, passthrough);
 	// 176.4 kHz is more than any Bluetooth link carries, whatever the
-	// decimation settings say.
-	if (dsd_as_pcm && decim_factor == 1) {
+	// decimation settings say. A wired output takes it as it is: the card
+	// reaches 768 kHz, and the stock player's DSD-to-PCM fallback is that same
+	// 176.4 kHz.
+	if (dsd_as_pcm && decim_factor == 1 && output_is_bluetooth()) {
 		unsigned sink = bluetooth_sink_rate();
 		decim_factor = decimate_factor_for(sample_rate, sink ? (int)sink : 44100);
 	}
@@ -3503,8 +3526,9 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 	if (!pcm_handle && passthrough) {
 		// DSD256 asks the card for 705.6 kHz, which an output that is not this
 		// device's own DAC may simply refuse. The track does not play and the
-		// log says why rather than leaving a silent stop to be guessed at; only
-		// Bluetooth is sent PCM instead (decoder_dsd_to_pcm, above).
+		// log says why rather than leaving a silent stop to be guessed at; an
+		// output without a DSD mode never gets here -- its stream is PCM by then
+		// (output_can_do_dsd(), above).
 		fprintf(stderr, "audio: DoP at %d Hz refused by this output; the track cannot play\n", sample_rate);
 	}
 	if (!pcm_handle) {

@@ -57,6 +57,31 @@ static void action_user_cb(lv_event_t *e) {
 #define TILE_ICON_CHILD 0
 #define TILE_LABEL_CHILD 1
 
+// A tile whose picture is decoded on demand (the addons on the card). The
+// entry itself may be gone by the time the tile is drawn -- the pages build
+// their entries on the heap and drop them after gridpage_set_entries() -- so
+// the pair lives with the image and goes when the image does.
+typedef struct {
+	void (*fn)(lv_obj_t *image, void *user);
+	void *user;
+	void (*gone)(void *user);
+} icon_draw_ref_t;
+
+static void icon_draw_cb(lv_event_t *e) {
+	icon_draw_ref_t *ref = lv_event_get_user_data(e);
+	if (ref && ref->fn) {
+		ref->fn(lv_event_get_target(e), ref->user);
+	}
+}
+
+static void icon_draw_ref_freed_cb(lv_event_t *e) {
+	icon_draw_ref_t *ref = lv_event_get_user_data(e);
+	if (ref && ref->gone) {
+		ref->gone(ref->user);
+	}
+	free(ref);
+}
+
 void gridpage_set_tile(lv_obj_t *grid, int index, const lv_image_dsc_t *icon, const char *label) {
 	if (!grid || index < 0 || index >= (int)lv_obj_get_child_count(grid)) {
 		return;
@@ -95,6 +120,16 @@ static void add_tile(lv_obj_t *grid, const grid_entry_t *entry, int width, int h
 	// is not run through the theme's recolour.
 	lv_obj_t *icon = lv_image_create(tile);
 	lv_image_set_src(icon, entry->icon);
+	if (entry->icon_draw) {
+		icon_draw_ref_t *ref = malloc(sizeof(*ref));
+		if (ref) {
+			ref->fn = entry->icon_draw;
+			ref->user = entry->icon_user;
+			ref->gone = entry->icon_gone;
+			lv_obj_add_event_cb(icon, icon_draw_cb, LV_EVENT_DRAW_MAIN, ref);
+			lv_obj_add_event_cb(icon, icon_draw_ref_freed_cb, LV_EVENT_DELETE, ref);
+		}
+	}
 
 	// The caption wraps rather than running out of the tile: a translated label
 	// such as "Album-Interpreten" does not fit on one line. Centred, because a
@@ -121,10 +156,14 @@ static void add_tile(lv_obj_t *grid, const grid_entry_t *entry, int width, int h
 
 // The order the tiles go in: those that asked for a place (`grid_entry_t.order`)
 // are inserted at it, in ascending order, and the rest keep the order they were
-// given. `perm` must hold `count` ints, and `count` must fit GRID_ORDER_MAX.
-#define GRID_ORDER_MAX 32
+// given. `perm` must hold `count` ints. There is no ceiling on `count`: the
+// addons on the card are a folder, not a table, and the pages may hold as many
+// as the card carries.
 static void order_tiles(const grid_entry_t *entries, int count, int *perm) {
-	bool placed[GRID_ORDER_MAX] = {false};
+	bool *placed = calloc((size_t)count, sizeof(*placed));
+	if (!placed) {
+		return; // perm is the identity, which is the order without `order`
+	}
 	int n = 0;
 
 	for (int i = 0; i < count; i++) {
@@ -146,6 +185,7 @@ static void order_tiles(const grid_entry_t *entries, int count, int *perm) {
 			}
 		}
 		if (best < 0) {
+			free(placed);
 			return;
 		}
 		placed[best] = true;
@@ -160,6 +200,7 @@ static void order_tiles(const grid_entry_t *entries, int count, int *perm) {
 		perm[at] = best;
 		n++;
 	}
+	free(placed);
 }
 
 void gridpage_set_entries(lv_obj_t *grid, gui_config_t *cfg, const grid_entry_t *entries, int count, int columns,
@@ -176,18 +217,20 @@ void gridpage_set_entries(lv_obj_t *grid, gui_config_t *cfg, const grid_entry_t 
 	int tile_w = (usable_w - (columns - 1) * GRID_GAP) / columns;
 	int tile_h = (usable_h - (rows - 1) * GRID_GAP) / rows;
 
-	int perm[GRID_ORDER_MAX];
-	int *order = perm;
-	for (int i = 0; i < count; i++) {
-		perm[i] = i; // the identity, and what a page too big to sort keeps
-	}
-	if (count <= GRID_ORDER_MAX) {
-		order_tiles(entries, count, perm);
+	// The addons on the card are a folder, so the count is whatever the card
+	// carries; the permutation is heap, not a fixed table.
+	int *order = count > 0 ? malloc((size_t)count * sizeof(*order)) : NULL;
+	if (order) {
+		for (int i = 0; i < count; i++) {
+			order[i] = i; // the identity, and what a page too big to sort keeps
+		}
+		order_tiles(entries, count, order);
 	}
 
 	for (int i = 0; i < count; i++) {
-		add_tile(grid, &entries[order[i]], tile_w, tile_h);
+		add_tile(grid, order ? &entries[order[i]] : &entries[i], tile_w, tile_h);
 	}
+	free(order);
 }
 
 lv_obj_t *gridpage_build(lv_obj_t *screen, gui_config_t *cfg, const grid_entry_t *entries, int count, int columns,

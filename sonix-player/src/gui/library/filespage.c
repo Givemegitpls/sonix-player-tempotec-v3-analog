@@ -174,6 +174,11 @@ static const char *const EXT_AUDIO[] = {"iso", "dff", "dsf", "dts", "ape", "flac
 										"m4a", "aac", "mp2", "mp3", "ogg", "oga", "wma", "opus", "dsd",
 										"wv",  "mpc", "tak", "tta", NULL};
 static const char *const EXT_AUDIOBOOK[] = {"m4b", "aa", "aax", NULL};
+
+// Look like music in the list and have no decoder behind them: a SACD image and
+// a bare .dsd stream. They keep the music icon, and the tap does nothing --
+// player_play_file() would only fail on them.
+static const char *const EXT_NO_DECODER[] = {"iso", "dsd", NULL};
 static const char *const EXT_PLAYLIST[] = {"m3u", "m3u8", "cue", NULL};
 static const char *const EXT_IMAGE[] = {"bmp", "png", "jpg", "jpeg", "gif", "webp", NULL};
 static const char *const EXT_TEXT[] = {"lrc", "txt", "t", "ini", "nfo", NULL};
@@ -966,10 +971,11 @@ static void row_clicked_cb(lv_event_t *e) {
 		return;
 	}
 
-	// A text file opens to be read and a picture to be looked at. Any other
-	// file has nothing to open into, and the tap does nothing: the menu is what
-	// the three dots are for, and a row that opens a menu when pressed anywhere
-	// is a row that opens one every time a scroll ends on it.
+	// A text file opens to be read, a picture to be looked at, and a track
+	// starts playing. Any other file has nothing to open into, and the tap does
+	// nothing: the menu is what the three dots are for, and a row that opens a
+	// menu when pressed anywhere is a row that opens one every time a scroll
+	// ends on it.
 	if (!entries[index].dir) {
 		char file[PATH_MAX_LEN];
 		const char *ext = ext_of(entries[index].name);
@@ -977,6 +983,15 @@ static void row_clicked_cb(lv_event_t *e) {
 			gui_notify_popup("files_text_unreadable");
 		} else if (ext_in(ext, EXT_IMAGE) && child_path(entries[index].name, file, sizeof(file))) {
 			imageview_open(file);
+		} else if ((ext_in(ext, EXT_AUDIO) || ext_in(ext, EXT_AUDIOBOOK)) && !ext_in(ext, EXT_NO_DECODER) &&
+				   child_path(entries[index].name, file, sizeof(file))) {
+			// The music browser's own path, not a bare seek: player_play_file()
+			// builds the folder queue and loads the tags, so next/prev and
+			// shuffle behave as they do for a track tapped in the library, and
+			// the Now Playing page comes up. Same branch the "files" addon grew
+			// on top of this page.
+			player_play_file(file);
+			switch_screen(player_screen);
 		}
 		return;
 	}

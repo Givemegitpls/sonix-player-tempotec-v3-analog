@@ -570,7 +570,7 @@ dsd_file_t *dsd_open(const char *path) {
 		return NULL;
 	}
 
-	printf("dsd: %s DSD%d %u Hz %d ch -> DoP %d Hz\n", d->planar ? "dsf" : "dff", d->multiple, d->rate,
+	printf("dsd: %s DSD%d %u Hz %d ch -> %d Hz words\n", d->planar ? "dsf" : "dff", d->multiple, d->rate,
 		   d->channels, d->out_rate);
 	return d;
 }

@@ -45,6 +45,20 @@ typedef struct {
 	// does not move the tile. Tiles without one keep their order and come
 	// first, and a number past the end of the grid means the last place.
 	int order;
+
+	// A tile whose picture is not decoded yet, which is how the addons on the
+	// card are drawn: `icon` is the fallback, and this is called on the
+	// picture's LV_EVENT_DRAW_MAIN with the image object and `icon_user` so
+	// that whoever owns it can decode and set the real one. NULL for a
+	// compiled-in tile, whose icon is already there -- those are never
+	// touched.
+	void (*icon_draw)(lv_obj_t *image, void *user);
+	void *icon_user;
+
+	// The image is gone (its page was rebuilt or unloaded): the owner must
+	// forget the pointer it kept from `icon_draw`, or a later cache eviction
+	// would set a src on a deleted object.
+	void (*icon_gone)(void *user);
 } grid_entry_t;
 
 // Fills `screen` with a `columns` x `rows` grid of tiles sized from the config.

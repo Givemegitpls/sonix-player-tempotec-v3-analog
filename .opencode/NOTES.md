@@ -1431,3 +1431,331 @@ tempotec-wasm-tools:latest`, then a compile with no apt at all). The Dockerfile'
 now carry `Acquire::Retries=10`, `Acquire::ForceIPv4=true` and `Acquire::http::Timeout=30`;
 the IPv4 pin matters because the container has no IPv6 route and apt burned whole retry
 rounds on it. A fresh `docker build` with the edited Dockerfile was run locally and succeeds.
+
+## http: медиа-прокси отвечает 206 на весь файл (2026-12-06)
+
+`stream_open_once()` в `src/system/net/http.c` принимал только `status == 200`.
+Прокси перед медиа отвечает `206 Partial Content` с
+`Content-Range: bytes 0-<last>/<total>` даже когда диапазон никто не просил:
+он зашит в сам URL, который отдаёт API. Итог — `http_stream_open()` возвращал
+false, вызывающий (у аддона piped это `pplay.c`) удалял недокачанный файл и
+молчал: ни строки в логе, ни сообщения на экране.
+
+Правка: 206 принимается, когда `Content-Range` начинается с `bytes 0-` (или
+заголовка нет); 206 с началом не с нуля по-прежнему отвергается, потому что это
+кусок файла, а не файл. Правка лежит в дереве `sonix-player/src/system/net/http.c`
+незакоммиченной; бинарник с ней проверен: файл скачивается целиком.
+`http_get()` не тронут — API и обложки приходят с 200.
+
+## mp4.c не знает фрагментированного MP4 (2026-12-06)
+
+`src/system/decode/mp4.c` читает обычные `stts/stsz/stco` и на файле, где таблиц
+сэмплов нет (маленький `moov` + `moof`/`mdat`, то есть DASH-дорожка), говорит
+`is not an MP4 with audio we know how to play`, после чего `Audio: Failed to open
+decoder` и трек стоит. Так сейчас выглядит любой современный Piped: он отдаёт
+раздельные дорожки, `itag 18` (muxed) не предлагает.
+
+Чтобы это играло, нужен индекс фрагментов в `mp4.c`: `mvex/trex` для значений по
+умолчанию, затем `moof`/`traf`/`tfhd`/`tfdt`/`trun`, из них
+`frame_location()/frame_time()/frame_at_time()/mp4_audio_frame_count()`;
+размеры сэмплов читать лениво, как сейчас `stsz`. Незавершённый хвост (файл ещё
+докачивается) — индексировать только целые фрагменты. Оценка ~250-350 строк;
+аудиокниги и ALAC идут по обычным таблицам и не затрагиваются.
+
+## WebP обложек нет (2026-12-06)
+
+Прокси инстансов отдаёт обложки как `image/webp` (`/vi_webp/...`, и на запрос
+`.jpg` тоже). Плеер декодирует JPEG/PNG/GIF: `LV_USE_LIBWEBP` выключен
+(`lv_libwebp.o` — заглушка 48 байт), libwebp в тулчейне не собран. Включается
+только сборкой libwebp под mipsel (тем же путём, что freetype/opus) плюс
+кандидаты в `albumart`/`cover`.
+
+## Файловый менеджер включает треки (2026-12-06)
+
+Референс — аддон `files` из `../sonix-player-addons/files/`: это копия
+`src/gui/library/filespage.c` (и `imageview`/`textview`) с одной добавленной
+веткой в `row_clicked_cb`. Перенесено в прошивку той же правкой: тап по
+`EXT_AUDIO`/`EXT_AUDIOBOOK` зовёт `player_play_file(file)` (очередь — папка,
+как у браузера) и `switch_screen(player_screen)`. `player.h` и `switcher.h`
+в `filespage.c` уже были подключены — сборка правок не потребовала.
+
+## Backport v1.3.3: upstream moved, ancestry repaired (2026-12-06)
+
+Апстрим переехал: `Jepl4r/sonix-player` → **`Tartarus6/sonix-player`** (старый
+URL отдаёт 404, https и ssh). Теги теперь `v1.3.1`, `v1.3.2`, `v1.3.3`;
+последний релиз — `v1.3.3` (`c54f8e4`, 2026-11-26), тег `1.3.0` (`a488e25`)
+остался предком.
+
+Родство было потеряно ребейзом: коммит `16a3d3a` «Merge tag 1.3.0» не имел
+`1.3.0` родителем, его дерево совпадало с настоящим merge `def9232` (ветка
+`upstream-1.3.0`) везде, кроме одного бинарника. Починили один раз, без
+переписывания: `git merge -s ours 1.3.0` (дерево не меняется, добавляется
+второй родитель), затем `git merge --no-ff v1.3.3`. После этого база мержа —
+`1.3.0`, и приехали ровно 73 коммита (112 файлов, +20k/−1.1k), 13 конфликтных
+файлов. Историю апстрима больше не ребейзить.
+
+Что пришло: редизайн графического EQ (`gui/audio/eqpage.c`, `eq.c/h` на
+tenths и ширине полос), японская клавиатура кана/кандзи (`system/input/
+kana.c`, `jpdict*.c`, `kblayout.*`), ListenBrainz (`system/listenbrainz/`,
+`gui/settings/listenbrainzsettings.c`), иврит (шрифты + `fonts.c`),
+Norsk/Ukrainian, обложки грузятся раньше, `playcount.c` теперь сам тикает.
+
+Решения по конфликтам: `README.md` и `sonix_firmware_packer.sh` — наши;
+`eqsettings.c` — апстрим (страница уехала в `eqpage.c`, наша `build_eq_page`
+удалена); `quickpanel.c` — апстрим (bit-perfect гасит кнопки) + наш индикатор
+громкости L/M/H; `medialist.c` — наш `row_update_quality(index)` + длительности
+апстрима; `musicsettings.c` — апстрим-структура, наши `build_filter_page`
+(AK4493) и трёхпозиционная громкость (pills при `gain_level_count()==3`)
+пересажены в его `musicsettings_init()`.
+
+Last.fm выкинут из прошивки (уедет в аддоны отдельной задачей): удалены
+`system/lastfm/` и `gui/settings/lastfmsettings.*`, убраны хуки из
+`playcount.c`/`main.c`/`power.c`. ListenBrainz остался. Общий `playcount`
+апстрима звал `lastfm_note_play()`, которого в нашем старом коде не было —
+поэтому удаление было дешевле моста.
+
+Отложено (не сделано): ленивая сборка клавиатуры. Раньше `kb_build()` строил
+~150 объектов при первом показе; в v1.3.3 `keyboard_create()` строит всё
+сразу, и наш `kb_build`/`kb_tray_shown`/caret-gating по `shown.h` потеряны
+(файл взят из апстрима целиком). Вернуть отдельной правкой наверх нового
+`keyboard_create()`, если память/старт начнут жать.
+
+Языки: трёхсторонний merge `R3PII` (1.3.0→v1.3.3) в `assets/BLAZE`; добавили
+`Norsk.ini`/`Ukrainian.ini` и дописали им 28 fork-ключей английским текстом.
+`scripts/check_languages.py` из v1.3.3 оставлен, но `.github/workflows/
+language-check.yml` удалён: он краснеет на уже существующих дырах в R1/R3PII.
+Ивритские шрифты скопированы в `assets/BLAZE/.../fonts/`.
+
+Масштаб: `scale_gui.py --write` прошёлся по eqpage/eqsettings/
+listenbrainzsettings/keyboard/settingsrow; в `eqpage.c` вручную обёрнуты
+`#define` (BOARD_HEIGHT, CARD_PAD, AXIS_WIDTH, KNOB...) и арифметика в
+`build_board()`. Осталось проверить на симуляторе/железе.
+
+## Аддоны: лимита нет, иконки ленивые (2026-12-06)
+
+`ADDON_MAX` (было 16) убран. Реестр — динамический: `slots` — массив указателей,
+слот `calloc` по одному и никогда не переносится (плитки держат в него
+указатели: `slot->action`, `icon_user`). Скан читает папку, сортирует имена
+(`strcasecmp`) и читает манифесты; единственный потолок — `calloc/realloc`
+(«out of memory for the registry» в логе). `info` — отдельный массив под
+`slot_count`; `addon_get()` возвращает NULL, если его не удалось выделить.
+Страницы (`music/more/streaming/wireless`) больше не держат `builtin+ADDON_MAX`
+на стеке: `calloc(builtin + addon_count())`, `gridpage_set_entries`, `free`.
+`gridpage` тоже без фиксированного `GRID_ORDER_MAX`: `perm` и `placed` — heap.
+
+Иконки: на скане только имя (`icon_remember`), PNG не читается. Декод — при
+первой отрисовке плитки, через `lv_async_call`: **во время отрисовки менять src
+нельзя** — LVGL падает на `lv_inv_area: Assertion !disp->rendering_in_progress`
+(`gridpage` вешает `LV_EVENT_DRAW_MAIN` на картинку плитки, хук только ставит
+задачу). Кэш иконок — FIFO на `ADDON_ICON_CACHE_BYTES` (256 КБ, ~11 иконок по
+21 КБ на `SC(111)`); вытеснение возвращает плитке fallback и обнуляет
+`icon_obj` через `icon_gone` (хук на `LV_EVENT_DELETE` в gridpage), чтобы не
+трогать удалённый объект. Источник декодируется stb_image (нужен альфа-канал —
+`png_scaled_decode` отдаёт RGB888 и потерял бы прозрачность логотипов), поэтому
+размер источника ограничен `ADDON_ICON_MAX_SOURCE_PIXELS` 512×512 (проверка по
+заголовку через `stbi_info` до декода: временный RGBA большой картинки — до
+мегабайта). Один PNG декодируется максимум раз, `icon_failed` предотвращает
+повторные чтения битого файла. Отладка: `SONIX_ADDON_DEBUG=1` печатает строку
+на каждое попадание в кэш (иконка, размер, байты, число).
+
+Проверено: хост-симулятор с 64 аддонами (Section `more`, копия `addon.so` и
+иконки) — все 64 в реестре, скролл, индексы 64 иконок декодированы лениво,
+кэш 240 944 Б / 11 иконок, ассертов нет; на устройстве после прошивки — 16
+аддонов на карте (больше старого лимита) все в реестре, RSS 18.4 МБ,
+`MemFree` ~0.9 МБ, ошибок в логе нет.
+
+Попутно: `playerupdate.c` звал `sysinfo_os_version()` без `#include
+"src/system/device/sysinfo.h"` — MIPS-тулчейн это прощал, host-GCC падал на
+implicit declaration. Добавлен include.
+
+## `adb reboot` не работает на этом устройстве, `adb shell reboot` работает
+
+`adb reboot` отвечает `reboot failed: Bad address` (adbd не может дёрнуть
+`/sbin/reboot` через свой путь), устройство не перезагружается. Работает
+`adb shell reboot` — сразу rc=0, adbd возвращается через ~60 с.
+
+Замена бинаря 2026-12-06 прошла по рецепту выше: `adb push` в
+`/data/sonix_player.new` (7.1 МБ), бэкап `/data/sonix_player.prev`, `rm` +
+`cp` на `/` при 6.5 МБ свободных — UBIFS уложил 7.1 МБ и оставил 2.2 МБ.
+Проверка того, что работает именно новый бинарь: `/proc/<pid>/exe` без
+`(deleted)` (старый inode был занят процессом) и строка `player: version` в
+`/mnt/sd_0/.local/sonix_player.log`; сборка из docker пишет `1.3.3/unknown`,
+потому что контейнер не видит тегов (`VERSION_OVERRIDE` — только у упаковщика).
+
+## Две апстримные ветки, которые в этом порте мертвы
+
+- **OTA образа (`ota.c`) недостижима.** `fwupdate.c:show_choice()` сразу после
+  `set_button(...)` делает `return;`, поэтому `online_clicked()` (апстримный
+  GitHub-OTA `.upt`) не вызывается, а «Via internet» идёт в
+  `player_online_clicked()` → `playerupdate.c`. Следствие: всё, что апстрим менял
+  в `ota.c` (например, `c0621af Fix sdcard check bug` — проверка карты перед OTA),
+  на V3 не исполняется; у пакета плеера свои проверки (`install: no card`,
+  `cannot write … (is the card full?)`).
+- **Developer options → «boot the player copied off the SD card» — no-op.**
+  Тумблер есть (`src/gui/settings/devoptions.c`, флаг `/usr/data/copy-from-sd0`),
+  но `launcher/sonix_launch.c` этот файл не читает (апстримный лаунчер читает),
+  так что переключатель ничего не делает.
+
+## DSD на V3: DoP невозможен, включён D2P (2026-12-06)
+
+Измерено на устройстве: у карты 1 шесть контролов (`AK4493 Gain Control`,
+`AK4493 Soft Mute`, `Digital Filter`, `Left`, `Right`), `DOP_EN` нет;
+`hw:1,0` = `S16_LE S24_LE` 8k..768k, `hw:1,1` = только `S16_LE`, нативных
+DSD-форматов нигде. Драйвер AK4493 входит в DSD только при sysclk
+2.82..22.58 МГц, а DoP идёт на 176.4/352.8/705.6 кГц, т.е. остаётся PCM.
+Сток по умолчанию тоже DoP, но у него есть D2P-фолбэк (`libdsd2pcm`,
+«recover to D2P»).
+
+Что теперь в порте:
+- `alsa_dac_has_dop()` (`alsa-controls.c`) — наличие `DOP_EN` через
+  `snd_ctl_elem_info`, с кешем по имени карты (оптика — другая карта);
+- `audio.c`: `output_can_do_dsd()` = не BT и есть `DOP_EN`; иначе DSD идёт в
+  `decoder_dsd_to_pcm()` (176.4 кГц, 24 бита в S32, тот же FIR, что для BT) и в
+  лог пишется `audio: DSD goes out as PCM -- … has no DSD mode`;
+- `set_dac_dop()` без `DOP_EN` ничего не пишет и не врёт в лог; при реальной
+  ошибке записи печатает `dac: DoP on|off failed: …`, а `current_dop` не
+  двигает (компенсация громкости DSD тогда не применяется);
+- `set_dac_filter()` логирует `set dac filter to N` только при успешной записи,
+  иначе `dac: cannot set the digital filter to N: …`; значение не перечитывается
+  — get у драйвера всегда 0.
+
+Тестовый файл: `python3 /tmp/opencode/mkdsf.py out.dsf` (3 с, DSD64, 440 Гц как
+1-битный PWM, LSB-first байты) — только чтобы проверить путь, не музыка.
+
+DSD/D2P: после `decoder_dsd_to_pcm()` поток уже PCM 176.4 кГц, и его нельзя
+децимировать «как для наушников» — блок `dsd_as_pcm && decim_factor == 1` в
+`audio.c` считал фактор от `bluetooth_sink_rate()` (0 на проводе → 44100), из-за
+чего 176.4k уезжал в 44.1k. Теперь этот блок только под `output_is_bluetooth()`,
+и провод открывается как `PCM open on 'hw:1,0': 176400 Hz S24_LE` (проверено
+2026-12-07, лог: `audio: DSD goes out as PCM -- this output's sound card has no
+DSD mode`, трек `oneshot-dsd64.dsf` звучит как оригинальный FLAC).
+
+Тестовые DSD-инструменты: `/tmp/opencode/pcm2dsf.c` — единственный годный
+(2-й порядок дельта-сигма): `ffmpeg -af "volume=0.36,aresample=2822400:
+resampler=soxr:precision=28" -f f32le in.f32`, затем `pcm2dsf in.f32 out.dsf`;
+вход масштабировать до пика ~0.24, модулятор clamp-ит на ±0.5. Тон: тот же
+pcm2dsf по `sine`-источнику (`volume=0.24`). `/tmp/opencode/mkdsf.py` (1-битный
+PWM, несущая 44.1 кГц) шумит в слышимой полосе — на устройстве это слышно как
+шипение, для тестов не использовать.
+
+Файловый менеджер и DSD-расширения: `EXT_AUDIO` в `filespage.c` содержит `iso`
+и `dsd` только для иконки; в ветке воспроизведения добавлен чёрный список
+`EXT_NO_DECODER = {"iso", "dsd"}` — иначе после появления «тап играет трек»
+эти файлы доходили до `player_play_file()` и падали в декодере. Поддержаны
+только `.dsf`/`.dff`; `.dsd`-контейнер не разбирается, SACD `.iso` — тем более
+(задокументировано в `docs/V3-ANALOG.md`).
+
+## DoP на V3 проверен на слух (2026-12-07): ЦАП маркеры не декодирует
+
+Опыт в обход плеера, `aplay` прямо на карту 1. Ключевое: кодек обесточен, пока
+не записан маршрут — `amixer -c 1 cset numid=6 <route>`; без этого `aplay`
+падает на `write error: Input/output error`, а в dmesg идёт
+`I2C_TXABRT_ABRT_7B_ADDR_NOACK`. Разъём 4.4 мм — route **3** (3.5 мм — 2,
+ничего не вставлено — 5); на чужом маршруте тишина, и это легко принять за
+неисправный формат.
+
+- `aplay -D hw:1,0 -f S24_LE -r 176400 -c 2 tone176s24le.raw` (обычный PCM,
+  24 бита в 4-байтовом слове) — чистый тон 440 Гц;
+- тот же тон, упакованный в DoP (маркеры 0x05/0xFA в старшем байте,
+  `dop447.raw`) — **шум**.
+
+Значит AK4493 в этом режиме читает слова как PCM: DoP без переключения кодема в
+DSD даёт именно шум. Наш D2P — единственный корректный путь без драйверной
+поддержки нативного DSD. Генераторы: `/tmp/opencode/mkdop.py` (DSF → DoP raw,
+4-байтовые слова), `/tmp/opencode/pcm2dsf.c` (PCM → DSF).
+
+Осторожно с `-f s24le` у ffmpeg: он даёт 3-байтовые сэмплы, а `aplay -f S24_LE`
+ждёт 24 бита в 4-байтовом слове — на этом получается «шум» из корректного файла.
+
+## Почему нативного DSD на V3 нет: CPU-DAI не объявляет формат (дизасм 2026-12-07)
+
+Разбор стока (`/tmp/opencode/stock-dsd-decompile.md`) закрыл вопрос:
+
+- стоковый `hiby_player` умеет просить `SNDRV_PCM_FORMAT_DSD_U32_BE` (**53**):
+  `pcm_hw_params` `0x724620`, таблица форматов `0x9c87d0`, rate = битрейт/32;
+- кодек-DAI AK4493 (`0x80685e78`) и машинный `hw_params` (`0x803ddde8`) DSD
+  поддерживают: при формате 53 ставят `sysclk = rate<<5` и зовут
+  `ak4493_set_samplerate` → `ak4493_set_dsdpcm_mode(1)` (регистр 2 бит 7);
+- **но CPU-DAI `jz-asoc-aic-i2s` (`0x80686114`) объявляет только
+  `S16_LE|S24_LE`** — бита 53 нет, и это ровно та маска, что видна на устройстве
+  у `hw:1,0`. Значит `HW_PARAMS` с DSD отвергается, и нативный путь в стоке
+  недостижим: остаётся DoP (без `DOP_EN` — шум, проверено на слух) или D2P
+  (`libdsd2pcm.so` + модуль «DSD Converter» в стоке).
+- `DSDMode` в `ot_devices.json` — про USB-гаджет
+  (`/sys/class/android_usb/f_uac_sa/dsd_native_enable`), к AK4493 отношения не
+  имеет. Ключи `AnalogDsdD2p/Dop/Native` парсятся, но только логируются; режим
+  в стоке жёстко 2 (native) и падает на CPU-DAI.
+
+Если когда-нибудь будет своё ядро: добавить `SNDRV_PCM_FMTBIT_DSD_U32_BE` в
+маску форматов CPU-DAI (`0x806861bc`) — дальше всё уже работает. Userspace:
+`hw:1,0`, формат 53, rate = битрейт/32, сырые DSD-байты по 4 в слово, big-endian.
+
+## Нативный DSD на V3: ядро (состояние 2026-12-07, пауза)
+
+Сделано и проверено по шагам (отчёты: `/tmp/opencode/stock-dsd-*.md`):
+1. **Маска форматов CPU-DAI** `0x6761c0`: `0x…45 → 0x0020011…45` (бит 53,
+   `SNDRV_PCM_FORMAT_DSD_U32_BE`). Проверка: `dsdprobe2` показывает
+   `offered formats: 2 6 53`. Работает.
+2. **Гейт `jz_i2s_hw_params`** (`0x3c7ae0`: `sra a0,v1,31 → sra a0,v1,21`;
+   `0x3c7ae4`: `andi a0,a0,0x110 → andi a0,a0,1`). Проверка: `HW_PARAMS с
+   форматом 53: ok`. Работает.
+3. **Клок CGU**: записи 2 822 400 Гц в таблице не было, `cgu_audio_set_rate`
+   упирался в терминатор (`cgu aduio set rate err … sample_rate:2822400`).
+   Патч — 24 байта в слот терминатора таблицы i2s (`0x51b700`):
+   `{600000000, 2822400, 75, 1993, div 3, 3}`. Проверка: ошибка CGU из dmesg
+   ушла. Работает.
+4. **AIC-master — ПРОВАЛ.** Патч `0x3c6d40: beq → b` (AIC всегда мастер) сделан,
+   чтобы в DSD кто-то давал битклок (в DSD `BICK` у AK4493 — вход). Итог: **весь
+   PCM звучит искажённо** (и `aplay`, и FLAC через плеер), DSD всё равно молчит.
+   Откатились на образ `v3-working.upt` (kernel `343273c6…`), где PCM целый.
+
+Что известно про поведение:
+- формат 53 без мастера: `HW_PARAMS ok`, поток пишется, буфер уходит, но
+  `jz_i2s_trigger` не видит битклок (`wait tansmit fifo under run error`) —
+  в итоге тишина и EIO; шипение, которое слышал владелец, было контрольными
+  прогонами PCM (форматы 2/6) по DSD-файлу;
+- `cannot prepare slave dma` — не про DSD: `jzdma` отказывается при ≥128
+  периодах в кольце; лечится параметрами (период 1024 / буфер 8192);
+- ширина 16 для формата 53 — `.bss` (`0x68199c` нули), патчить данные нельзя;
+- порядок байт: 53 (U32_BE) верен; 51 имеет ширину 0, 52 — 16-битный;
+- кодек в DSD переключается (`ak4493_set_samplerate → ak4493_set_dsdpcm_mode(1)`
+  по 2 822 400), но увидеть это из userspace нечем (теневого узла нет, `/dev/i2c`
+  нет).
+
+Дальше (следующая сессия): мастер должен включаться **только для формата 53** —
+либо патч в `jz_set_dai_fmt`/машинный `hw_params` с условием по формату (там
+известен `params_format()`), либо подменить константу fmt `0x1001` в машинном
+`hw_params` (`li a1,4097` @ `0x803dde70`) на путь мастера только при 53.
+Утилиты на устройстве: `/data/dsdprobe2`, `/data/dsdwrite`; на карте —
+`ref-oneshot-dsd64.dsf`, `ref-oneshot.flac`, `check441.{wav,flac}`.
+
+### gate5 (2026-12-07): «мастер только для 53» — тоже провал
+
+Патчи `0x67199c: 10 10 → 20 20` (ширина 32) и `0x3c7c78: lw v1,24(sp) → ori
+v1,v0,0x4` (бит мастерства в AICFR). Проверка: **PCM 44.1k S16 трещит**.
+Причина: ветка `0x803d7b58 bnez v0,…` выбирается по `FORMAT.bits[0]`, а у S16_LE
+(2) и S24_LE (6) бит 0 тоже сброшен — они идут по той же ветке, где теперь
+ставится мастер. «Формат ≥ 32» — неверное описание ветки.
+Откат: `v3-working.upt` (ядро `343273c6…`). Дальше нужен либо настоящий
+`format == 53` (инъекция 2–4 инструкций в code cave), либо мастер в машинном
+`hw_params` внутри его DSD-ветки (`xori …0x35`).
+
+### Итог по нативному DSD (2026-12-07): отложено, в сборке D2P
+
+gate6 (условный мастер через `36(sp)` + ширина 32) проверен: PCM чистый,
+`HW_PARAMS 53 ok`, `sample_bits 32..32`, `frames 64`, AICFR = `0x070F0855`
+(бит 2 выставлен) — но запись всё равно падает в `wait tansmit fifo under run
+error` / `Check the audio signals with a oscilloscope??`. Значит бита мастерства
+мало: клок не доходит до линии, нужен ещё уровень (BCLK/`AICCR` или вопрос
+«кто ведущий в DSD»).
+
+Решение владельца: нативный DSD отложить, в сборке — D2P (PCM 176.4 кГц).
+Образ на устройстве возвращён к ядру `sonix-packer/kernel/UIMAGE.BIN`
+(сток + один байт MMC-опроса, uImage `076e657d…`), экспериментальные патчи в
+сборку не идут. Все адреса и правки — в отчётах `/tmp/opencode/stock-dsd-gate*.md`
+и в разделах выше; продолжать с «кто даёт BICK в DSD».
+
+Правило для релизных заметок (2026-12-07): в changelog и сообщение тега идёт
+только дельта между коммитами (обычно `git diff <предыдущий тег>..HEAD`), а не
+описание того, что уже было закоммичено. Каждый пункт проверять на «было/не было»
+в предыдущем теге, иначе пользователи читают список фич как список изменений.

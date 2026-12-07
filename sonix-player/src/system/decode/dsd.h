@@ -12,18 +12,19 @@
 //
 // DoP (DSD over PCM) packs the bits sixteen at a time into ordinary 24-bit PCM
 // frames with a marker byte on top, sent at a sixteenth of the DSD rate, and
-// the DAC recognises the marker and switches itself into DSD. It is what this
-// hardware is built for: the sound card driver
-// (x1600_hiby_r3proii_sound_card.ko) carries a mixer control called DOP_EN
-// whose handler calls cs43198_set_dsd_en() straight into the codec, and the
-// stock player's ot_devices.json offers DSD by that route and no other.
-// Nothing may touch the samples on the way -- a volume change or an EQ band
+// the DAC recognises the marker and switches itself into DSD. That switch is
+// the sound card's "DOP_EN" control -- its handler calls cs43198_set_dsd_en()
+// straight into the codec -- and only a card that has it can take DSD as DSD.
+// The V3 Analog's AK4493 card has no such control (measured 2026-12-06, see
+// docs/V3-ANALOG.md), so on this board every output takes the PCM route below.
+// Nothing may touch the samples on a DoP path -- a volume change or an EQ band
 // would destroy the markers and the DAC would fall back to hearing white
 // noise.
 //
-// PCM, for an output with no DSD mode of its own (Bluetooth): dsd_to_pcm()
-// filters the stream to 176.4 kHz, 24-bit, with a table-driven FIR that costs
-// table lookups and adds and no multiplications (see dsd.c).
+// PCM, for an output with no DSD mode of its own (Bluetooth, and this board's
+// DAC): dsd_to_pcm() filters the stream to 176.4 kHz, 24-bit, with a
+// table-driven FIR that costs table lookups and adds and no multiplications
+// (see dsd.c).
 
 typedef struct dsd_file dsd_file_t;
 

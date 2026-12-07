@@ -964,7 +964,22 @@ static bool stream_open_once(http_stream_t *st, const char *url, int timeout_sec
 		conn_close(&conn);
 		return false;
 	}
-	if (status != 200) {
+	// 206 is the whole file under a different status: a proxy in front of the
+	// media answers "Partial Content" to a request that asked for no range at
+	// all, because the range is baked into the URL it was handed. Piped's
+	// /videoplayback does exactly this -- 206, "Content-Range: bytes
+	// 0-1300630/1300631", Content-Length the whole file -- so refusing it made
+	// every Piped track fail to start, with nothing in the log to say why
+	// (measured 2026-12-06 against a local instance). A 206 that starts
+	// anywhere but byte 0 is a different thing: that one is a piece, and a
+	// player handed a piece would play from the middle of the track.
+	bool whole_file = status == 200;
+	if (status == 206) {
+		char range[64];
+		whole_file = !header_value(headers, "Content-Range", range, sizeof(range)) ||
+					 strncmp(range, "bytes 0-", 8) == 0;
+	}
+	if (!whole_file) {
 		conn_close(&conn);
 		return false;
 	}

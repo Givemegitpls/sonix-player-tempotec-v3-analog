@@ -5,7 +5,7 @@ This is a fork of the
 (`carmine-bin/sonix-player-tempotec-v3-blaze`, branch `blaze-port`), adapted to
 the **TempoTec Variations V3 Analog** (the 2024 `v3_analog` firmware
 generation, not the `V3_ANALOG_2025` Blaze). Upstream Sonix Player is
-[Jepl4r/sonix-player](https://github.com/Jepl4r/sonix-player); the full build
+[Tartarus6/sonix-player](https://github.com/Tartarus6/sonix-player); the full build
 documentation and the source tree are in
 [UPSTREAM-README.md](../UPSTREAM-README.md).
 
@@ -661,14 +661,15 @@ onto one "current output".
 Verified on the device (2026-10-13): each slider takes effect on its own
 output, and moving one no longer moves another.
 
-## Upstream base: 1.3.0
+## Upstream base: v1.3.3
 
-The player's source is a fork of [Jepl4r/sonix-player](https://github.com/Jepl4r/sonix-player):
-the tree carries that project's history, so an update is a merge of its release
-tag, not a patch-by-patch port. The base this image was built on is **1.3.0**
-(`a488e25`, 16 October 2026); the tree it was taken from, `d9a0f1b` (10 October),
-is what the two ports share as an ancestor. The recipe for taking the next one
--- the merge, the interface scaling, the icons, the language files -- is in
+The player's source is a fork of [Tartarus6/sonix-player](https://github.com/Tartarus6/sonix-player)
+(the repository moved there from `Jepl4r/sonix-player`): the tree carries that
+project's history, so an update is a merge of its release tag, not a
+patch-by-patch port. The base this image was built on is **v1.3.3** (`c54f8e4`,
+26 November 2026); tag `1.3.0` (`a488e25`, 16 October) is merged before it, so
+the ancestry runs through both. The recipe for taking the next one -- the merge,
+the interface scaling, the icons, the language files -- is in
 [UPDATING.md](UPDATING.md).
 
 What is deliberately **not** taken from upstream, because this board has no path
@@ -706,6 +707,40 @@ Not working, with the reason:
   resamples above that; the port does not resample, so a 352.8/384 kHz DoP
   track would go out at a rate no S/PDIF receiver is specified for. What an
   actual receiver does with it has not been measured.
+- **DoP, and DSD as DSD**: this board cannot take an untouched DSD stream
+  (measured 2026-12-06). The AK4493 card's mixer publishes six controls --
+  `AK4493 Gain Control`, `AK4493 Soft Mute`, `Digital Filter`, `Left`, `Right` --
+  and no `DOP_EN`, which is the control whose handler switches a codec into DSD;
+  its driver enters DSD from a sysclk of 2.82..22.58 MHz, never from the
+  176.4/352.8/705.6 kHz a DoP stream runs at, and neither PCM device advertises
+  a native DSD format (`hw:1,0` is `S16_LE S24_LE`, 8 kHz..768 kHz; `hw:1,1` is
+  `S16_LE` only). A DoP stream would therefore reach a codec that reads the
+  marker words as PCM. The port now sends DSD through the decoder's own
+  DSD-to-PCM filter (176.4 kHz, 24-bit -- the fallback the stock player calls
+  "recover to D2P") on every output that has no DSD mode, which on this hardware
+  is all of them; DoP is used only where the card really has a `DOP_EN`. The DSD
+  gain compensation in Music settings is therefore inactive here. Confirmed by
+  ear on 2026-12-07, straight into the card with `aplay`: the same 440 Hz tone at
+  176.4 kHz is clean as plane PCM (`S24_LE`) and noise once packed as DoP. The
+  kernel half of the native path is nearly there and was taken apart on
+  2026-12-07: the codec DAI and the machine driver do support format 53
+  (`SNDRV_PCM_FORMAT_DSD_U32_BE`, `sysclk = rate << 5`), the CPU-DAI's format
+  mask and the `jz_i2s_hw_params` whitelist can be patched to accept it, and the
+  CGU rate table only lacks the 2 822 400 Hz entry -- after those patches a
+  `DSD_U32_BE` stream opens (`HW_PARAMS ok`, `sample_bits 32`, `frames 64`). It
+  still does not play: the AIC is an I2S *slave* and in DSD the AK4493's `BICK`
+  is an input, so the FIFO starves (`wait tansmit fifo under run error`).
+  Forcing the AIC to master for format 53 only was tried and did not produce
+  sound either; making it master unconditionally breaks every PCM stream. That
+  is where the native path was left, with the D2P route shipping: the patches
+  and their addresses are in `.opencode/NOTES.md` and
+  `/tmp/opencode/stock-dsd-gate*.md`, and a future kernel would have to solve the
+  DSD bit clock, not just the format. What the
+  decoder opens is `.dsf` and `.dff` (DSD64/128/256, two channels); a bare
+  `.dsd` stream and a SACD `.iso` image have no decoder, so the file manager
+  shows them with the music icon and the tap does nothing. Once the stream is
+  PCM, the effects chain works on it as on any PCM track -- and `bit-perfect`,
+  when on, skips that chain for it exactly as it does for a FLAC.
 - **Smoothness of page opens**: the first frame of a new page takes 96-135 ms
   (widget building, font rasterisation, the blurred backdrop); scrolling is at
   about 45 fps. Profiling and the cheap wins are still to be done.
