@@ -50,6 +50,14 @@ mkdir -p "$WORK/assets"
 cp "$PACKER_DIR/sonix_player" "$PACKER_DIR/sonix_launch" "$WORK/"
 cp -a "$PACKER_DIR/assets/BLAZE" "$PACKER_DIR/assets/V3ANALOG" "$WORK/assets/"
 
+# The one string in the assets that names a panel size is the screensaver's
+# note, and the assets carry the Blaze's 480x720. This device is 320x480 and the
+# player refuses anything larger, so the note would send the user to pictures it
+# will not show. The same rewrite runs over the firmware image's tree
+# (install_tree.sh); doing it here as well is what keeps the over-the-air
+# payload from saying one thing and the image another.
+sh "$SCRIPT_DIR/fix_panel_note.sh" "$WORK/assets/BLAZE/usr/resource/sonix/language"
+
 # The identity the image carries. The stamp is not decoration: the player offers an
 # update only when it moves, and the update check compares it.
 cat > "$WORK/payload.json" <<EOF

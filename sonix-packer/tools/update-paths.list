@@ -1,0 +1,75 @@
+# Every path this port has ever shipped, one per line, relative to the rootfs.
+#
+# APPEND ONLY. A path is never removed from this file: the bundles carry their
+# copy of it (`known` in the manifest), and the applier deletes what is on the
+# device from `known` that the bundle's own file list (`files`) does not name. A
+# path dropped from here is a file that can never be cleaned up again -- the
+# reason this list may only grow.
+#
+# Not listed, on purpose: the two files the launcher owns and the boot path
+# (`usr/bin/sonix_player`, `usr/bin/sonix_launch`, `usr/bin/sonix_player.sh`,
+# `etc/init.d/**`), and `usr/resource/sonix/components/system-info.json`, whose
+# two identity fields the applier rewrites in place. None of them may travel in a
+# bundle, and leaving them out of this list is what makes that mechanical:
+# `check` refuses a bundle that names them, since `files` has to be a subset of
+# `known`.
+#
+# Maintained by tools/update_paths.py; `add` appends and keeps it sorted, `check`
+# (CI) refuses a path that disappeared.
+
+etc/bluetooth/main.conf
+etc/dbus-1/system.d/bluez5-agent.conf
+etc/dbus-1/system.d/sonix-player.conf
+etc/ssl/cert.pem
+usr/bin/bluealsa
+usr/bin/bt_init
+usr/bin/shairport_on.sh
+usr/etc/bluetooth/main.conf
+usr/lib/alsa-lib/libasound_module_pcm_bluealsa.so
+usr/lib/libbluetooth.so.3
+usr/lib/libcrypto.so.1.1
+usr/lib/libfdk-aac.so.2
+usr/lib/libldacBT_abr.so.2
+usr/lib/libldacBT_enc.so.2
+usr/lib/libopenaptx.so.0
+usr/lib/libssl.so.1.1
+usr/resource/sonix/components/GB-Database.dat
+usr/resource/sonix/components/GBC-Database.dat
+usr/resource/sonix/fonts/arabic-bold.otf
+usr/resource/sonix/fonts/arabic.otf
+usr/resource/sonix/fonts/bold.otf
+usr/resource/sonix/fonts/default.otf
+usr/resource/sonix/fonts/ebook/Bookerly-Bold.ttf
+usr/resource/sonix/fonts/ebook/Bookerly-BoldItalic.ttf
+usr/resource/sonix/fonts/ebook/Bookerly-Italic.ttf
+usr/resource/sonix/fonts/ebook/Bookerly-Regular.ttf
+usr/resource/sonix/fonts/hebrew-bold.otf
+usr/resource/sonix/fonts/hebrew.otf
+usr/resource/sonix/fonts/japanese-bold.otf
+usr/resource/sonix/fonts/japanese.otf
+usr/resource/sonix/fonts/korean-bold.otf
+usr/resource/sonix/fonts/korean.otf
+usr/resource/sonix/fonts/thai-bold.otf
+usr/resource/sonix/fonts/thai.otf
+usr/resource/sonix/gui/boosty-qr-code.png
+usr/resource/sonix/gui/ko-fi-qr-code.png
+usr/resource/sonix/gui/remap-play-dark.png
+usr/resource/sonix/gui/remap-play-light.png
+usr/resource/sonix/gui/remap-vol-dark.png
+usr/resource/sonix/gui/remap-vol-light.png
+usr/resource/sonix/language/Chinese.ini
+usr/resource/sonix/language/Deutsch.ini
+usr/resource/sonix/language/English.ini
+usr/resource/sonix/language/Español.ini
+usr/resource/sonix/language/Français.ini
+usr/resource/sonix/language/Italiano.ini
+usr/resource/sonix/language/Japanese.ini
+usr/resource/sonix/language/Nederlands.ini
+usr/resource/sonix/language/Norsk.ini
+usr/resource/sonix/language/Polski.ini
+usr/resource/sonix/language/Português BR.ini
+usr/resource/sonix/language/Russian.ini
+usr/resource/sonix/language/Ukrainian.ini
+usr/resource/sonix/language/Čeština.ini
+usr/sbin/bluetoothd
+usr/share/alsa/alsa.conf.d/20-bluealsa.conf

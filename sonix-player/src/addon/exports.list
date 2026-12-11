@@ -187,6 +187,11 @@
   bootlogo_has_custom;
   bootlogo_make_custom;
   bootlogo_show_now;
+  bundle_abort_trial;
+  bundle_apply_staged;
+  bundle_commit;
+  bundle_path_allowed;
+  bundle_trial_expired;
   card_root_of_db_path;
   card_root_reconcile;
   change_volume;
@@ -3509,6 +3514,7 @@
   trackmenu_open;
   trackmenu_open_queue;
   tzrules_lookup;
+  updateindex_parse;
   usb_dac_mode;
   usb_gadget_reclaim_from_adb;
   usb_gadget_yield_to_adb;

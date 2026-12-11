@@ -98,6 +98,15 @@ tar cf - -C "$BASE" . | tar xf - -C "$TREE"
 tar cf - -C "$MODEL" . | tar xf - -C "$TREE"
 echo "    $BASE: $(find "$BASE" -type f | wc -l | tr -d ' ') files, then $MODEL over them"
 
+# The Blaze assets carry one string that is about a panel, and it is the wrong
+# panel here: the screensaver's note promises "no larger than 480x720", this
+# board draws at 320x480, and the player judges the card's Screensaver folder by
+# exactly that (screensaverpics_usable(), cfg->screen_width/height). The rewrite
+# itself is tools/fix_panel_note.sh, shared with make_payload.sh -- the same
+# assets travel in the over-the-air payload, and it must not be possible for one
+# route to name this panel and the other not.
+sh tools/fix_panel_note.sh "$TREE/usr/resource/sonix/language"
+
 # The build stamp: when the binary in this image was built. The player shows it
 # in About and the update check compares it, so it is not decoration -- an image
 # whose stamp does not move is an image the player will not offer as an update.

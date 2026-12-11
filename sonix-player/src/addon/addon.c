@@ -1283,7 +1283,7 @@ static void open_failed(const addon_slot_t *slot, const char *why) {
 	// number, a missing symbol, an init() that gives up, and the sentence
 	// names the addon and the reason either way.
 	char message[320];
-	lv_snprintf(message, sizeof(message), tr("l'addon %s non è partito: %s"), slot->title,
+	lv_snprintf(message, sizeof(message), tr("addon_start_failed"), slot->title,
 				why && why[0] ? why : "no reason");
 	gui_notify_popup(message);
 }

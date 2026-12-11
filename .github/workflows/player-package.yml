@@ -56,6 +56,28 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
+      - name: The update path list only grows
+        # sonix-packer/tools/update-paths.list names every path this port has
+        # ever shipped. A bundle carries a copy of it and deletes what is on the
+        # device but no longer in the bundle's own file list, so a path dropped
+        # from this list is a file that can never be cleaned up again -- on any
+        # device. Checked against the newest tag this build descends from, or
+        # the one before it when the build *is* that tag; a tag that predates the
+        # list has nothing to compare with, and the file is then only validated
+        # on its own.
+        run: |
+          ref=$(git describe --tags --abbrev=0 HEAD 2>/dev/null || true)
+          if [ -n "$ref" ] && [ "$ref" = "${GITHUB_REF#refs/tags/}" ]; then
+            prev=$(git describe --tags --abbrev=0 "$ref^" 2>/dev/null || true)
+          else
+            prev=$ref
+          fi
+          if [ -n "$prev" ] && git cat-file -e "$prev:sonix-packer/tools/update-paths.list" 2>/dev/null; then
+            python3 sonix-packer/tools/update_paths.py check --against "$prev"
+          else
+            python3 sonix-packer/tools/update_paths.py check
+          fi
+
       - name: Cache the toolchain and the cross-built libraries
         uses: actions/cache@v4
         with:
@@ -103,6 +125,23 @@ jobs:
           echo "stamp=$stamp" >>"$GITHUB_OUTPUT"
           echo "building $board, version $version, player built $stamp"
 
+      - name: The index is read the way releases write it (host compiler, no network)
+        # The parsing of index.json, over the shapes a release has had: a player
+        # alone, a player and a component bundle, a bundle named without a digest,
+        # another board, a document that is not JSON. `--update-from-index` is the
+        # one path a wrong index reaches a device through, and its failure is
+        # silent on a device with no screen.
+        run: |
+          cc -O2 -Isonix-player \
+            -DSONIX_BUILD_VERSION='"${{ steps.names.outputs.version }}"' \
+            -DSONIX_BOARD_ID='"${{ steps.names.outputs.board }}"' \
+            -o /tmp/updateindex_test \
+            sonix-player/tools/updateindex_test.c \
+            sonix-player/src/system/device/updateindex.c \
+            sonix-player/src/system/core/json.c \
+            sonix-player/src/system/core/version.c
+          /tmp/updateindex_test
+
       - name: Size gate
         # The installer removes the old binary before copying the new one, so the
         # budget is the whole free space plus the old file -- about 13 MB today.
@@ -128,9 +167,23 @@ jobs:
           git tag -l --format='%(contents)' "$tag" > "$RUNNER_TEMP/notes.txt"
           echo "notes: $(head -1 "$RUNNER_TEMP/notes.txt")"
 
+      - name: The component bundle (folded into the package)
+        # The files this port owns -- languages, fonts, icons, our libraries, the
+        # Bluetooth userland -- as one archive, built from update-paths.list. It
+        # is not published on its own: `make_update_package.sh` folds it into the
+        # package, so a player that cannot read a bundle still carries one to the
+        # player it installs.
+        run: |
+          python3 sonix-player/tools/make_bundle.py \
+            sonix-player/sonix_player \
+            "${{ steps.names.outputs.board }}" \
+            "${{ steps.names.outputs.version }}" \
+            "${{ runner.temp }}/sonix-bundle.tar"
+
       - name: Package
         env:
           NOTES_FILE: ${{ runner.temp }}/notes.txt
+          BUNDLE: ${{ runner.temp }}/sonix-bundle.tar
         run: |
           out="dist/${{ steps.names.outputs.board }}"
           mkdir -p "$out"
@@ -150,6 +203,17 @@ jobs:
             "${{ steps.names.outputs.version }}" "${{ steps.names.outputs.stamp }}"
           sha256sum "$out/firmware-payload-${{ steps.names.outputs.board }}.tar.gz" | cut -d' ' -f1 \
             >"$out/firmware-payload-${{ steps.names.outputs.board }}.tar.gz.sha256"
+
+          # The payload is what the browser builder installs, and the browser
+          # builder checks nothing of its own: every check lives here. The one
+          # string in it that names a panel is the screensaver's note, and the
+          # Blaze's assets carry 480x720 -- tools/fix_panel_note.sh rewrote it
+          # above, and this is the assertion that it did.
+          if tar -xzf "$out/firmware-payload-${{ steps.names.outputs.board }}.tar.gz" \
+               --wildcards 'assets/BLAZE/usr/resource/sonix/language/*.ini' -O | grep -q '480x720'; then
+            echo "::error::the payload still promises pictures of 480x720: fix_panel_note.sh did not run"
+            exit 1
+          fi
 
       - uses: actions/upload-artifact@v4
         with:

@@ -575,6 +575,24 @@ launcher = tree / "usr/bin/sonix_player.sh"
 if launcher.exists() and re.search(r"^\s*(?:export\s+)?SONIX_LOG[ \t]*=", launcher.read_text(), re.M):
     problems.append("the launcher forces SONIX_LOG, which overrides the log setting")
 
+# The screensaver's note has to name this board's panel. The assets come from
+# the Blaze, whose 480x720 is not this glass, and the player's own check is
+# cfg->screen_width/height -- a note naming the wrong size sends the user to
+# pictures that are silently refused. install_tree.sh rewrites it; this is the
+# proof that the rewrite is in the image.
+notes = 0
+for ini in sorted((tree / "usr/resource/sonix/language").glob("*.ini")):
+    text = ini.read_text(errors="replace")
+    if "screensaver_empty_note" not in text:
+        problems.append(f"{ini.name} carries no screensaver_empty_note")
+        continue
+    notes += 1
+    if re.search(r"480[ \t]*x[ \t]*720", text):
+        problems.append(f"{ini.name} still promises pictures of 480x720")
+
+if not notes:
+    problems.append("the language files are not in the image")
+
 bt_init = tree / "usr/bin/bt_init"
 if bt_init.exists() and "brcm_patchram_plus" not in bt_init.read_text():
     problems.append("usr/bin/bt_init does not attach the controller")

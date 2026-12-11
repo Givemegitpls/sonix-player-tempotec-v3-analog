@@ -146,6 +146,13 @@ publishes; the page never sees it whole.
 
 `assets/BLAZE` and `assets/V3ANALOG` are what `v3_analog_packer.sh` installs over
 the stock rootfs; both are in this repository and are published from it already.
+One string in them is not carried through as it is: `make_payload.sh` runs
+`tools/fix_panel_note.sh` over `assets/BLAZE`'s language files, which rewrites the
+screensaver's note from the Blaze's 480x720 to this board's 320x480 — the player
+judges the card's `Screensaver` folder by the panel size, so the assets' own
+number would send the user to pictures it refuses. `install_tree.sh` runs the same
+script over the image's tree, which is what keeps the browser build and
+`v3_analog_packer.sh` from saying different things.
 The archive is ~26 MB (40.8 MB unpacked) and is cached by the browser the way any
 static file is. `payload.json` inside it carries the version string and the build
 stamp, which become `OS_version` and `build_version` in the image — the stamp has

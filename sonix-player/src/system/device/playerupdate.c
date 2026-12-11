@@ -1,5 +1,7 @@
 #include "playerupdate.h"
 
+#include "updateindex.h"
+#include "bundle.h"
 #include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
@@ -248,6 +250,12 @@ int playerupdate_verify_main(int argc, char **argv) {
 }
 
 void playerupdate_mark_healthy(void) {
+	// Before the lock's own question: a component set is committed by the same
+	// event, "the interface came up", and it does not need a lock of its own. A
+	// launcher that never swapped the binary (a components-only package) still
+	// leaves the trial marker for this line to drop.
+	bundle_commit();
+
 	if (access(UPDATE_LOCK, F_OK) != 0) {
 		return; // no update in flight: nothing to confirm
 	}
@@ -257,11 +265,17 @@ void playerupdate_mark_healthy(void) {
 	// be believed. Deleting the lock is what ends the transaction -- there is no
 	// second marker, because a marker left behind by one update is exactly what
 	// made the next one roll back to the build before it.
+	//
+	// `player.prev` is deliberately *not* in this list: it is the only copy of the
+	// build that worked, and keeping it costs one binary on the card until the
+	// next update overwrites it. A player that came up but is wrong in ways the
+	// lock cannot see (a feature broken by the build, not a crash) has no other
+	// way back: copy it over /usr/bin/sonix_player and reboot.
 	const char *root = card_root();
 	if (root && *root) {
 		char path[320];
 		static const char *const leftovers[] = {"player.new", "player.sha256", "pending", "update.tar",
-											   "player.prev"};
+											   "bundle.sha256", "bundle.path"};
 		for (size_t i = 0; i < sizeof(leftovers) / sizeof(leftovers[0]); i++) {
 			snprintf(path, sizeof(path), "%s/sonix/%s", root, leftovers[i]);
 			unlink(path);
@@ -305,7 +319,12 @@ void playerupdate_mark_healthy(void) {
 #include "src/system/core/semver.h"
 #include "src/system/device/system.h"
 
-#define PACKAGE_MANIFEST_MAX 8192
+// A player-only manifest is two hundred bytes; a components bundle lists every
+// path it ships and every path it ever shipped, which is a hundred kilobytes
+// once the port has a few years behind it. The buffer is heap, not stack: this
+// device gives a thread little more than a megabyte of stack and the applier
+// already runs in start-up.
+#define PACKAGE_MANIFEST_MAX (256 * 1024)
 
 // Where the update index lives. Hardcoded on purpose: this player updates from
 // one repository, the one it is built in (git remote), and a device that had to
@@ -393,9 +412,15 @@ static bool package_read(const char *path, package_t *pkg, char *why, size_t why
 		return false;
 	}
 
-	char text[PACKAGE_MANIFEST_MAX + 1];
+	char *text = malloc((size_t)size + 1);
+	if (!text) {
+		snprintf(why, why_n, "out of memory for the manifest");
+		fclose(f);
+		return false;
+	}
 	if (fseek(f, data, SEEK_SET) != 0 || fread(text, 1, (size_t)size, f) != (size_t)size) {
 		snprintf(why, why_n, "cannot read the manifest");
+		free(text);
 		fclose(f);
 		return false;
 	}
@@ -404,6 +429,7 @@ static bool package_read(const char *path, package_t *pkg, char *why, size_t why
 	json_doc_t doc;
 	if (!json_parse(text, &doc)) {
 		snprintf(why, why_n, "the manifest is not valid JSON");
+		free(text);
 		fclose(f);
 		return false;
 	}
@@ -413,7 +439,12 @@ static bool package_read(const char *path, package_t *pkg, char *why, size_t why
 	long format = json_obj_long(&doc, root, "format", 0);
 	bool ok = false;
 
-	if (!json_obj_str(&doc, root, "kind", kind, sizeof(kind)) || strcmp(kind, "player") != 0) {
+	// One kind of package: `player`, format 1. It may carry the component bundle
+	// after the binary (see embed_bundle.py), and a player that predates all of
+	// this installs the binary and never looks past it.
+	if (!json_obj_str(&doc, root, "kind", kind, sizeof(kind))) {
+		snprintf(why, why_n, "the manifest names no kind");
+	} else if (strcmp(kind, "player") != 0) {
 		snprintf(why, why_n, "not a player package (kind '%s')", kind);
 	} else if (format != 1) {
 		snprintf(why, why_n, "package format %ld, this player reads 1", format);
@@ -422,19 +453,20 @@ static bool package_read(const char *path, package_t *pkg, char *why, size_t why
 		snprintf(why, why_n, "the manifest names no version or no board");
 	} else {
 		int files = json_get(&doc, root, "files");
-		int first = files >= 0 ? json_at(&doc, files, 0) : -1;
-		if (first < 0) {
+		int entry = files >= 0 ? json_at(&doc, files, 0) : -1;
+		if (entry < 0) {
 			snprintf(why, why_n, "the manifest lists no files");
-		} else if (!json_obj_str(&doc, first, "name", pkg->file, sizeof(pkg->file))) {
+		} else if (!json_obj_str(&doc, entry, "name", pkg->file, sizeof(pkg->file))) {
 			snprintf(why, why_n, "the manifest's file has no name");
 		} else {
-			pkg->size = json_obj_long(&doc, first, "size", 0);
-			json_obj_str(&doc, first, "sha256", pkg->sha256, sizeof(pkg->sha256));
+			pkg->size = json_obj_long(&doc, entry, "size", 0);
+			json_obj_str(&doc, entry, "sha256", pkg->sha256, sizeof(pkg->sha256));
 			json_obj_str(&doc, root, "requires_image", pkg->requires_image, sizeof(pkg->requires_image));
 			ok = true;
 		}
 	}
 	json_free(&doc);
+	free(text);
 
 	if (ok) {
 		// The binary has to be the next member and to be the size the manifest
@@ -453,6 +485,22 @@ static bool package_read(const char *path, package_t *pkg, char *why, size_t why
 
 	fclose(f);
 	return ok;
+}
+
+// Does the package carry a component bundle after the binary? An old player never
+// looks; this one has to know, because the archive becomes the thing the next
+// start applies and its path is written down for that.
+static bool package_has_bundle(const char *package, const package_t *pkg) {
+	FILE *f = fopen(package, "rb");
+	if (!f) {
+		return false;
+	}
+	long after = pkg->data_offset + ((pkg->size + TAR_BLOCK - 1) / TAR_BLOCK) * TAR_BLOCK;
+	char name[PACKAGE_NAME_MAX];
+	long size = 0, data = 0;
+	bool found = tar_member(f, after, name, sizeof(name), &size, &data) && strcmp(name, "bundle.json") == 0;
+	fclose(f);
+	return found;
 }
 
 // Streams the binary out of the package and hashes it on the way, so a 7 MB
@@ -518,6 +566,29 @@ static bool write_text(const char *path, const char *text) {
 		fsync(fileno(f));
 	}
 	fclose(f);
+	return ok;
+}
+
+// The archive's digest, kept beside it for the applier: the player checks the
+// package once, here, and bundle.c has to know that the card still holds the
+// same bytes after the reboot.
+static bool file_sha256_hex(const char *path, char out[SHA256_HEX_LEN]) {
+	FILE *f = fopen(path, "rb");
+	if (!f) {
+		return false;
+	}
+	sha256_ctx sha;
+	sha256_init(&sha);
+	static char buf[32768];
+	size_t got;
+	while ((got = fread(buf, 1, sizeof(buf), f)) > 0) {
+		sha256_update(&sha, buf, got);
+	}
+	bool ok = feof(f) != 0;
+	fclose(f);
+	if (ok) {
+		sha256_final_hex(&sha, out);
+	}
 	return ok;
 }
 
@@ -651,6 +722,25 @@ playerupdate_result_t playerupdate_install(const char *package_path, char *why, 
 		snprintf(why, why_n, "cannot write the marker files");
 		unlink(binary);
 		return PLAYERUPDATE_NOT_A_PACKAGE;
+	}
+
+	// When the package carries the component bundle, the archive has to be found
+	// again after the reboot: its own path is written down, because the file is
+	// wherever it was installed from. (The network path leaves it in sonix/ as
+	// update.tar, which the applier checks first.)
+	char where_path[320];
+	snprintf(where_path, sizeof(where_path), "%s/bundle.path", dir);
+	if (package_has_bundle(package_path, &pkg)) {
+		if (!write_text(where_path, package_path)) {
+			snprintf(why, why_n, "cannot write %s", where_path);
+			unlink(binary);
+			unlink(sidecar);
+			unlink(pending);
+			return PLAYERUPDATE_NOT_A_PACKAGE;
+		}
+		printf("update: the package carries the component bundle, applied after the reboot\n");
+	} else {
+		unlink(where_path); // a stale one would point at a different archive
 	}
 	sync();
 
@@ -790,20 +880,6 @@ bool playerupdate_remote_index_url(char *out, size_t size) {
 }
 
 // .../latest/download/index.json + "x.tar" -> .../latest/download/x.tar
-static void derive_package_url(const char *index_url, const char *package, char *out, size_t size) {
-	const char *slash = strrchr(index_url, '/');
-	if (!slash) {
-		snprintf(out, size, "%s", package);
-		return;
-	}
-	size_t prefix = (size_t)(slash - index_url) + 1;
-	if (prefix >= size) {
-		prefix = size - 1;
-	}
-	memcpy(out, index_url, prefix);
-	out[prefix] = 0;
-	snprintf(out + prefix, size - prefix, "%s", package);
-}
 
 bool playerupdate_remote_check(playerupdate_remote_t *out, char *why, size_t why_n) {
 	memset(out, 0, sizeof(*out));
@@ -820,51 +896,8 @@ bool playerupdate_remote_check(playerupdate_remote_t *out, char *why, size_t why
 	}
 	printf("update: index %s, %zu bytes\n", url, len);
 
-	json_doc_t doc;
-	if (!json_parse(body, &doc)) {
-		snprintf(why, why_n, "the index is not valid JSON");
-		free(body);
-		return false;
-	}
-
-	bool ok = false;
-	int devices = json_get(&doc, json_root(&doc), "devices");
-	int count = devices >= 0 ? json_len(&doc, devices) : 0;
-	for (int i = 0; i < count && !ok; i++) {
-		int d = json_at(&doc, devices, i);
-		char board[32] = "";
-		if (d < 0 || !json_obj_str(&doc, d, "board", board, sizeof(board)) ||
-			strcmp(board, player_board_id()) != 0) {
-			continue;
-		}
-		long size = json_obj_long(&doc, d, "size", 0);
-		char version[64] = "", package[PACKAGE_NAME_MAX] = "", sha[SHA256_HEX_LEN] = "", explicit_url[320] = "";
-		if (!json_obj_str(&doc, d, "version", version, sizeof(version)) ||
-			!json_obj_str(&doc, d, "package", package, sizeof(package)) ||
-			!json_obj_str(&doc, d, "sha256", sha, sizeof(sha))) {
-			snprintf(why, why_n, "the index's entry for %s is incomplete", player_board_id());
-			break;
-		}
-		snprintf(out->version, sizeof(out->version), "%s", version);
-		snprintf(out->package, sizeof(out->package), "%s", package);
-		snprintf(out->sha256, sizeof(out->sha256), "%s", sha);
-		out->size = size;
-		if (json_obj_str(&doc, d, "notes", out->notes, sizeof(out->notes)) == false) {
-			out->notes[0] = 0;
-		}
-		if (json_obj_str(&doc, d, "url", explicit_url, sizeof(explicit_url)) && explicit_url[0]) {
-			snprintf(out->url, sizeof(out->url), "%s", explicit_url);
-		} else {
-			derive_package_url(url, package, out->url, sizeof(out->url));
-		}
-		ok = true;
-	}
-	json_free(&doc);
+	bool ok = updateindex_parse(body, url, out, why, why_n);
 	free(body);
-
-	if (!ok && why[0] == 0) {
-		snprintf(why, why_n, "no package in the index for %s", player_board_id());
-	}
 	return ok;
 }
 

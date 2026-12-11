@@ -771,6 +771,12 @@ void logging_init(void) {
 	queue_start();
 	relay_start();
 
+	// The shell modes (--verify, --install-package, --update-from-index) print
+	// their verdict and return from main: without this, the relay is still
+	// holding the last line when the process goes, which is exactly the line
+	// that says why an update did not happen.
+	atexit(logging_flush);
+
 	const char *override = getenv("SONIX_LOG");
 	if (override && override[0]) {
 		FILE *file = fopen(override, "we");

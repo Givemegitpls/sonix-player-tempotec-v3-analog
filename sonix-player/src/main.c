@@ -28,6 +28,7 @@
 #include "src/gui/settings/powersettings.h"
 #include "src/gui/settings/settings.h"
 #include "src/system/device/adb.h"
+#include "src/system/device/bundle.h"
 #include "src/system/audio/alsa-controls.h"
 #include "src/system/playback/sleeptimer.h"
 #include "src/system/audio/usbaudio.h"
@@ -570,6 +571,19 @@ static void crash_handler(int sig, siginfo_t *info, void *context) {
 // Called instead of returning from main() when something has gone wrong.
 static void park(const char *reason) {
 	fprintf(stderr, "*** %s\n", reason);
+
+	// A component set that cannot bring the interface up is undone here, and the
+	// player exits instead of parking: parking is "stay alive so the device does
+	// not reboot", which on a bad set means a device with no interface, no way
+	// back and nothing to increment the trial counter. Exiting makes the launcher
+	// start the player again, on the set that worked.
+	if (bundle_abort_trial()) {
+		fprintf(stderr, "*** the last component set was rolled back; exiting so the launcher restarts the player\n");
+		fflush(stderr);
+		running = false;
+		return;
+	}
+
 	fprintf(stderr, "*** staying alive so the device does not reboot; kill it over ADB to exit\n");
 	fflush(stderr);
 
@@ -3570,6 +3584,31 @@ int main(int argc, char **argv) {
 	if (playerupdate_should_run(argc, argv)) {
 		return playerupdate_verify_main(argc, argv);
 	}
+
+#ifndef HOST_BUILD
+	// The component half of an update, before anything of it is read.
+	//
+	// Two questions, in this order. A trial marker left by the previous start
+	// means the set applied then never let the interface come up; twice is a
+	// failure, and it is undone here -- before the fonts and the language files
+	// are loaded, because those are exactly the files a bad set breaks.
+	//
+	// Then whatever is staged. The launcher has already swapped the binary; these
+	// are the assets, libraries and the rest, written while nothing of ours is
+	// mapped. With nothing staged both calls are a stat() and a return.
+	if (bundle_trial_expired()) {
+		fprintf(stderr, "main: the last component set was rolled back\n");
+	}
+	{
+		char bundle_why[192] = "";
+		bundle_state_t bundle_state = bundle_apply_staged(bundle_why, sizeof(bundle_why));
+		if (bundle_state == BUNDLE_APPLIED) {
+			printf("main: bundle applied, the interface will commit it\n");
+		} else if (bundle_state == BUNDLE_FAILED) {
+			fprintf(stderr, "main: bundle refused: %s\n", bundle_why);
+		}
+	}
+#endif
 
 	// A start by the cable is the charging screen alone, until the power key is
 	// held: before anything else opens the display, the keys or the audio.

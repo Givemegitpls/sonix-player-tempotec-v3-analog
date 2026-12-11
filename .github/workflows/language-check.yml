@@ -1,0 +1,29 @@
+name: Languages
+
+# Every language file has to define the same keys as its tree's English.ini, no
+# language may carry a key English does not, duplicates are refused, and the
+# placeholders of a translation have to match English. The player shows the bare
+# tag for a key a file is missing -- which is how the screensaver's note spent a
+# release telling one board another board's panel size.
+#
+# The script also checks that every tr("…") in the source has an entry in
+# English.ini, so a new sentence cannot ship without a key.
+#
+# It runs on its own, without the toolchain: no build, seconds of work.
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  keys:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Keys, duplicates, placeholders, and every tr() in the source
+        run: python3 scripts/check_languages.py

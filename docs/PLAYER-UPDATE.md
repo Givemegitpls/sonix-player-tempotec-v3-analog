@@ -143,6 +143,36 @@ mismatch and drops the lock instead of restoring the backup over a freshly flash
 image. That exact mistake happened on the device: a stale lock from 0.5.5 rolled
 the just-flashed player back to 0.5.2 on the first boot.
 
+## One artifact: the package carries the bundle (2026-12-11)
+
+A release publishes exactly one file, `sonix-player-update-<board>.tar`, and the
+index names only it. Inside, after the package's own manifest and the binary, sits
+`bundle.json` and every file this port owns:
+
+    manifest.json   kind: player -- what any player, old or new, reads first
+    sonix_player    the binary the launcher swaps
+    bundle.json     the set: files, known, assets_version
+    ...             languages, fonts, icons, our libraries, the Bluetooth userland
+
+That layout is what makes one update enough from any version. A player that
+predates bundles installs the binary, never looks past it, and leaves the archive
+on the card; the player it installs applies the rest on its first start, before it
+reads a font. A player that understands the set does the same thing from the same
+file. There is no second artifact and nothing in the index to choose between.
+
+The two lists in `bundle.json` are the design: `files` is what should exist,
+`known` is every path this port has ever shipped, and the applier deletes what is
+`known` and not in `files`. A device updated from any older version ends up with
+exactly the current set, with no per-release list of removals anywhere.
+
+A set that cannot bring the interface up is undone from the card's backup: at once
+for a player that parks (a font, the framebuffer), and by the trial counter for one
+that dies before it commits. `/data/bundle.log` is the line of record.
+
+`sonix-player/tools/make_bundle.py` builds the set and `tools/embed_bundle.py`
+folds it into the package; `make_bundle.py --check` validates either shape, which
+is what CI runs on the release artifact.
+
 ## Small changes over the air, big ones from the card
 
 A package may name the rootfs it needs, `requires_image`, as a vendor base

@@ -124,10 +124,23 @@ EOF
 
 tar -C "$OUT/stage" --owner=0 --group=0 --numeric-owner --mtime=@0 \
 	-cf "$OUT/$PACKAGE" manifest.json "$NAME"
+
+# The bundle goes *inside* the package as well, for the players that cannot read
+# one and would otherwise only ever get the binary: an old player installs the
+# binary and ignores the rest, the player it starts applies the rest from the
+# archive it left behind. One update, from any version.
+if [ -n "${BUNDLE:-}" ]; then
+	"$(dirname "$0")/embed_bundle.py" "$OUT/$PACKAGE" "$BUNDLE"
+fi
 (cd "$OUT" && sha256sum "$PACKAGE" >"$PACKAGE.sha256")
 
 ARCHIVE_SHA=$(cut -d' ' -f1 "$OUT/$PACKAGE.sha256")
 ARCHIVE_SIZE=$(wc -c <"$OUT/$PACKAGE" | tr -d ' ')
+
+# The bundle is folded *into* the package when the caller has one: one artifact per
+# release, not two. See tools/embed_bundle.py and the layout at the bottom of this
+# script.
+[ -z "${BUNDLE:-}" ] || [ -f "$BUNDLE" ] || { echo "make_update_package: no bundle at $BUNDLE" >&2; exit 1; }
 
 # One fragment per device, so a release can carry several and the index is a
 # concatenation rather than a table maintained by hand.
