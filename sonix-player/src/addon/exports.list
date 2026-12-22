@@ -404,8 +404,6 @@
   firmware_update_file_find;
   firmware_update_start;
   firmware_update_stem;
-  folderorder_cmp;
-  folderorder_places;
   fonts_init;
   fonts_large_text;
   fonts_register_change;
@@ -921,7 +919,6 @@
   library_track_count;
   library_track_duration;
   library_track_names;
-  library_track_places;
   library_track_quality;
   library_track_title;
   lineout_check_jack;
