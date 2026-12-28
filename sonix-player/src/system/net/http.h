@@ -181,11 +181,24 @@ typedef struct {
 	bool title_changed;
 } http_stream_t;
 
+// Options for http_stream_open().
+//
+// `extra_headers` holds lines already terminated with "\r\n", one per header,
+// or NULL. They are sent on the first request only: SoundCloud needs the
+// OAuth token on the request to its own host, which then redirects to a CDN.
+// Sending it on the second hop would hand a credential to a host that has no
+// use for it, so the headers are dropped on every redirect, including one that
+// stays on the same host.
+typedef struct {
+	int timeout_secs;
+	const char *extra_headers;
+} http_stream_opts_t;
+
 // Connects, sends the request (asking for ICY metadata), reads the response
 // headers and stops there. Returns false if the URL is neither http:// nor
 // https://, the host does not resolve, the connection or the TLS handshake
 // fails, or the status is not 200.
-bool http_stream_open(http_stream_t *st, const char *url, int timeout_secs);
+bool http_stream_open(http_stream_t *st, const char *url, const http_stream_opts_t *opts);
 
 // Reads up to `len` bytes of *audio* into buf: any ICY metadata blocks in the
 // way are consumed and parsed out, never handed to the caller. Returns the
@@ -205,6 +218,21 @@ void http_stream_close(http_stream_t *st);
 // This is what makes stopping a station immediate: without it a station whose
 // server has gone quiet holds its thread for the whole receive timeout.
 void http_stream_wake(http_stream_t *st);
+
+// The network proxy for every HTTP(S) request the player makes.
+//
+// `url` is "socks5://host:port" (or "socks5h://", the same here: names always
+// go to the proxy and are resolved there). With a proxy set, every connection
+// whose target is not loopback or a .local name goes through it -- radio,
+// podcasts, updates, lyrics lookups, the streaming APIs -- and a proxy that
+// cannot be reached is an error, never a quiet connection made directly. The
+// setting is runtime state, not saved: an addon sets it for as long as its
+// tunnel is up and clears it on stop.
+//
+// Returns false for an address that is not one of those schemes.
+bool http_proxy_set(const char *url);
+void http_proxy_clear(void);
+bool http_proxy_active(void);
 
 // Why the last http_get() or http_stream_open() on THIS thread failed, when
 // the reason is one a person could act on -- a device clock so wrong that

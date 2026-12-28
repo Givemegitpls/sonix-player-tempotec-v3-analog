@@ -164,6 +164,11 @@ bool library_organize_check(void);
 // well: after the run, or on its own when the setting is off.
 bool library_card_returned(const char *root);
 
+// The same Detect changes run, asked for by hand: it goes ahead whether the
+// setting is on or off, and is told to the listener below in the same way.
+// False when the index is closed, a scan is running or nothing is indexed yet.
+bool library_check_now(const char *root);
+
 // Told about a Detect changes run: LOOKING as soon as it is asked for, on the
 // thread that asked; then, on the scan thread, ADDING with the number of new
 // files (`added`) and of changed ones (`updated`) when there are some and they

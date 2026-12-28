@@ -2217,8 +2217,14 @@ static decoder_t *decoder_open_file(const char *filepath, decode_format_t format
 	}
 
 	case DECODE_FORMAT_OPUS:
-		dec->impl.opus = opusdec_open(filepath);
+		if (growfile_is_growing(filepath)) {
+			dec->growing = growfile_open(filepath);
+			dec->impl.opus = dec->growing ? opusdec_open(filepath, dec->growing) : NULL;
+		} else {
+			dec->impl.opus = opusdec_open(filepath, NULL);
+		}
 		if (!dec->impl.opus) {
+			growfile_close(dec->growing);
 			free(dec);
 			return NULL;
 		}
@@ -2725,6 +2731,19 @@ bool decoder_is_growing(const decoder_t *dec) {
 	// matters is whether it is still growing now.
 	long done = 0, total = 0;
 	return growfile_span((growfile_t *)dec->growing, &done, &total) && total > 0;
+}
+
+bool decoder_seek_supported(const decoder_t *dec) {
+	if (!dec) {
+		return false;
+	}
+	if (dec->format == DECODE_FORMAT_OPUS && dec->impl.opus) {
+		// Opus opened over a growfile is intentionally non-seekable: opusfile
+		// decides seekability once at open, and scanning a growing file for its
+		// last page would block until the download finished.
+		return opusdec_seekable(dec->impl.opus);
+	}
+	return true;
 }
 
 bool decoder_grow_span(decoder_t *dec, long *done, long *total) {

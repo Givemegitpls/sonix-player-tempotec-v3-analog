@@ -13,7 +13,9 @@
 #include "lvgl/lvgl.h"
 
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/library/medialist.h"
 #include "src/gui/library/music.h"
+#include "src/gui/shell/confirm.h"
 #include "src/gui/shell/icons_select.h"
 #include "src/gui/shell/main_menu.h"
 #include "src/gui/shell/settingsrow.h"
@@ -465,6 +467,20 @@ typedef struct {
 
 static bool checking;	   // a Detect changes run is under way
 static bool reorganizing;  // library_reorganize() put its notice up
+static bool manual_check;  // that run was asked for by hand (libraryscan_check_now)
+
+// A check asked for by hand says how it went; the ones that run on their own
+// at startup and when the card comes back stay silent.
+static void manual_check_finished(int added, int removed, int updated) {
+	manual_check = false;
+	if (added == 0 && removed == 0 && updated == 0) {
+		toast_success("libraryscan_check_up_to_date");
+		return;
+	}
+	char message[160];
+	lv_snprintf(message, sizeof(message), tr("libraryscan_check_result"), added, removed, updated);
+	toast_success(message);
+}
 
 static void update_note_cb(void *user) {
 	update_note_t *note = user;
@@ -482,6 +498,14 @@ static void update_note_cb(void *user) {
 		checking = false;
 		topbar_set_library_check(TOPBAR_LIBRARY_CHECKED);
 		glyphwarm_library_refresh(); // what was added may be in another script
+		// A list left open shows what was there before until it is told:
+		// the pull that asked for the check is usually on one.
+		if (note->added || note->removed || note->updated) {
+			medialist_refresh_visible();
+		}
+		if (manual_check) {
+			manual_check_finished(note->added, note->removed, note->updated);
+		}
 		break;
 
 	case LIBRARY_UPDATE_STOPPED:
@@ -491,6 +515,10 @@ static void update_note_cb(void *user) {
 		} else if (checking) {
 			checking = false;
 			topbar_set_library_check(TOPBAR_LIBRARY_IDLE);
+			if (manual_check) {
+				manual_check = false;
+				toast_error("libraryscan_check_stopped");
+			}
 		}
 		break;
 
@@ -532,6 +560,38 @@ static void update_listener(library_update_event_t event, int added, int removed
 	if (!gui_post(update_note_cb, note)) {
 		free(note);
 	}
+}
+
+// The answer to "Check for new music?". The run tells its listener it has
+// started before library_check_now() returns, so the flag is up first.
+static void check_confirmed(void *user) {
+	(void)user;
+	manual_check = true;
+	if (!library_check_now(sd_root)) {
+		manual_check = false;
+		toast_error("libraryscan_check_stopped");
+		return;
+	}
+	toast_busy_dismissable("libraryscan_checking");
+}
+
+void libraryscan_check_now(void) {
+	// The index lives on the card, and is closed while the card is out or
+	// handed to a computer.
+	if (!gui_card_available() || !library_is_open()) {
+		toast_error("no_card_to_scan");
+		return;
+	}
+	if (checking || library_scan_running()) {
+		toast_plain("libraryscan_check_running");
+		return;
+	}
+	// Nothing to bring up to date: building the library is the scan's job.
+	if (library_track_count() == 0) {
+		libraryscan_choose_folders();
+		return;
+	}
+	confirm_show("libraryscan_check_title", "libraryscan_check_note", "libraryscan_check", check_confirmed, NULL);
 }
 
 // How long after startup the card is looked over: past the first screen and

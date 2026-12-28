@@ -3620,36 +3620,6 @@ int main(int argc, char **argv) {
 	factoryreset_clear_stock_data(first_start);
 #endif
 
-	// The reader's own file, beside the settings. SONIX_EBOOK_CONFIG moves it for
-	// the host build the same way SONIX_CONFIG moves the other one; with neither
-	// set on the host both stay unset and the reader keeps its state in memory
-	// for the session.
-	const char *ebook_file = getenv("SONIX_EBOOK_CONFIG");
-#ifndef HOST_BUILD
-	if (!ebook_file) {
-		static char ebook_path[96];
-		snprintf(ebook_path, sizeof(ebook_path), "%s/ebook_config.ini", sysinfo_user_data_dir());
-		ebook_file = ebook_path;
-	}
-#else
-	// Beside the simulator's own settings, so reading positions survive a
-	// restart too (SONIX_HOST_STATE_DIR above).
-	static char host_ebook_path[128];
-	if (!ebook_file) {
-		snprintf(host_ebook_path, sizeof(host_ebook_path), "%s/ebook_config.ini", SONIX_HOST_STATE_DIR);
-		ebook_file = host_ebook_path;
-	}
-#endif
-	config_store_init(config_ebook_store(), ebook_file);
-
-	// A player updated in place has its reading positions in the main settings
-	// file. They are moved once, here, and both files are written: leaving them
-	// behind would reset every book on the shelf to its first page.
-	if (config_store_move_section(config_main_store(), config_ebook_store(), "ebook") > 0) {
-		config_store_save(config_ebook_store());
-		config_save();
-	}
-
 	// The interface's own text, before any of it is built. SONIX_LANG_DIR points
 	// it somewhere else for the host build, the same way SONIX_CONFIG does.
 	const char *lang_dir = getenv("SONIX_LANG_DIR");
@@ -3683,7 +3653,7 @@ int main(int argc, char **argv) {
 	// the GUI builds its pages, because the Qobuz page is drawn one way or
 	// the other depending on whether the keys are there.
 	streamkeys_init();
-// Last.fm left the firmware (it becomes an addon later); ListenBrainz is
+	// Last.fm left the firmware (it becomes an addon later); ListenBrainz is
 	// the scrobbler this release brings.
 	listenbrainz_init();
 

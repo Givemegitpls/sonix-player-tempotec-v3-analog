@@ -345,16 +345,82 @@ static bool push_path(const char *path) {
 }
 
 // ---------------------------------------------------------------------------
-// the order layer
+// A simple xorshift* PRNG for shuffling. 
 // ---------------------------------------------------------------------------
 
+// The state is seeded once from /dev/urandom or the monotonic clock, and then used for all shuffles. 
+static uint64_t shuffle_state;
+
+// Generates a random 64-bit number using xorshift* algorithm.
+static uint64_t shuffle_random64(void) {
+	uint64_t x = shuffle_state;
+	x ^= x >> 12;
+	x ^= x << 25;
+	x ^= x >> 27;
+	shuffle_state = x;
+	// The multiplier 2685821657736338717 is recommended by Sebastiano Vigna for xorshift* PRNGs
+	// to improve statistical properties; see: http://xorshift.di.unimi.it/
+	return x * UINT64_C(2685821657736338717);
+}
+
+// The shuffle_below function generates a random number in the range [0, limit) using rejection sampling to avoid bias.	
+// Replaces rand() in order_shuffle_from/order_shuffle_upcoming/order_shuffle_round
+static size_t shuffle_below(size_t limit) {
+	if (limit <= 1) {
+		return 0;
+	}
+
+	// Calculate the threshold to avoid bias in the random number generation. 
+	// The threshold is the largest multiple of limit that fits in a uint64_t,
+	// ensuring that any value below this threshold can be safely used to 
+	// generate a uniform random number in the range [0, limit).
+	uint64_t threshold = (uint64_t)(-(uint64_t)limit) % (uint64_t)limit;
+	uint64_t value;
+	do {
+		value = shuffle_random64();
+	} while (value < threshold);
+	return (size_t)(value % (uint64_t)limit);
+}
+
+// Seeds the shuffle_state once from /dev/urandom or the monotonic clock. If both fail, it falls back to a fixed seed.
+// Seeding only once ensures that the shuffle state is consistent across multiple shuffles in the same program execution.
 static void seed_once(void) {
 	static bool seeded;
-	if (!seeded) {
-		seeded = true;
-		srand((unsigned)time(NULL));
+	if (seeded) {
+		return;
 	}
+	seeded = true;
+
+	uint64_t seed = 0;
+	FILE *random = fopen("/dev/urandom", "rb");
+	if (random) {
+		size_t got = fread(&seed, 1, sizeof(seed), random);
+		fclose(random);
+		if (got != sizeof(seed)) {
+			seed = 0;
+		}
+	}
+
+	if (seed == 0) {
+		struct timespec now;
+		if (clock_gettime(CLOCK_MONOTONIC, &now) == 0) {
+			seed = ((uint64_t)(uint32_t)now.tv_sec << 32) ^
+			       (uint64_t)(uint32_t)now.tv_nsec;
+		} else {
+			seed = (uint64_t)(unsigned)time(NULL);
+		}
+	}
+
+	if (seed == 0) {
+		// Fallback seed: first 64 bits of the SHA-512 IV (for randomness)
+		seed = UINT64_C(0x6a09e667f3bcc908);
+	}
+	shuffle_state = seed;
 }
+
+// ---------------------------------------------------------------------------
+// the order layer
+// ---------------------------------------------------------------------------
 
 // (Re)allocates `order` as the identity and points pos at `start_entry`.
 static void order_identity(size_t start_entry) {
@@ -409,7 +475,7 @@ static void order_shuffle_from(size_t current_entry) {
 		order[i] = i;
 	}
 	for (size_t i = entry_count - 1; i > 0; i--) {
-		size_t j = (size_t)(rand() % (int)(i + 1)); // in [0, i]
+		size_t j = shuffle_below(i + 1); // in [0, i]
 		size_t tmp = order[i];
 		order[i] = order[j];
 		order[j] = tmp;
@@ -445,7 +511,7 @@ static void order_shuffle_round(void) {
 		order[i] = i;
 	}
 	for (size_t i = entry_count - 1; i > 0; i--) {
-		size_t j = (size_t)(rand() % (int)(i + 1));
+		size_t j = shuffle_below(i + 1);
 		size_t tmp = order[i];
 		order[i] = order[j];
 		order[j] = tmp;
@@ -472,7 +538,7 @@ static void order_shuffle_upcoming(void) {
 
 	for (size_t i = entry_count - 1; i > pos + 1; i--) {
 		size_t span = i - pos; // in [1, i - pos]
-		size_t j = pos + 1 + (size_t)(rand() % (int)span);
+		size_t j = pos + 1 + shuffle_below(span);
 		size_t tmp = order[i];
 		order[i] = order[j];
 		order[j] = tmp;

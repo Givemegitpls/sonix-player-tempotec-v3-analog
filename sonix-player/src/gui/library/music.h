@@ -55,4 +55,10 @@ void music_rebuild_tiles(void);
 // decides once more between its tiles, the scan panel and the missing card.
 void music_refresh(void);
 
+// Whether pulling down on the tiles, or on the library lists they open, checks
+// for new music (libraryscan_check_now). Remembered in [music] pull_to_check, on unless
+// switched off.
+bool music_pull_to_check(void);
+void music_set_pull_to_check(bool on);
+
 #endif /* MUSIC_H */

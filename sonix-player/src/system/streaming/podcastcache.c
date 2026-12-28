@@ -853,7 +853,7 @@ bool podcastcache_start(long long episode_id, const char *url, const char *mime,
 	active_episode_id = d->episode_id;
 	pthread_mutex_unlock(&active_lock);
 
-	if (!http_stream_open(&d->stream, url, FETCH_TIMEOUT_SECS)) {
+	if (!http_stream_open(&d->stream, url, &(http_stream_opts_t){ .timeout_secs = FETCH_TIMEOUT_SECS })) {
 		const char *why = http_last_error();
 		fprintf(stderr, "podcastcache: %lld does not open%s%s\n", episode_id, why && why[0] ? ": " : "",
 				why && why[0] ? why : "");

@@ -29,11 +29,8 @@
 #include "src/gui/library/audiobookextras.h"
 #include "src/gui/library/audiobooks.h"
 #include "src/gui/settings/devoptions.h"
-#include "src/gui/ebook/ebookmarkspage.h"
-#include "src/gui/ebook/ebookpage.h"
-#include "src/gui/ebook/ebookreader.h"
-#include "src/gui/ebook/ebooksettings.h"
 #include "src/gui/settings/processespage.h"
+#include "src/gui/settings/cardpage.h"
 #include "src/gui/settings/language.h"
 #include "src/gui/library/libraryscan.h"
 #include "src/gui/wireless/dlna.h"
@@ -765,6 +762,7 @@ void gui_init(gui_config_t *cfg) {
 	devoptions_screen = lv_obj_create(NULL);
 	processespage_screen = lv_obj_create(NULL);
 	systempage_screen = lv_obj_create(NULL);
+	cardpage_screen = lv_obj_create(NULL);
 	sysinfo_screen = lv_obj_create(NULL);
 	libraryscan_screen = lv_obj_create(NULL);
 	musicsettings_screen = lv_obj_create(NULL);
@@ -858,13 +856,6 @@ void gui_init(gui_config_t *cfg) {
 	dacpage_init(cfg);
 	// After dacpage: the More section points at its pages.
 	metronomepage_init(cfg);
-	// before morepage: the books tile opens the shelf, and the shelf opens the
-	// reader.
-	ebookreader_init(cfg);
-	// before ebookpage: its corner button opens the bookmarks
-	ebookmarkspage_init(cfg);
-	ebooksettings_init(cfg); // likewise: the other corner button opens this
-	ebookpage_init(cfg);
 	morepage_init(cfg);
 	textview_init(cfg);	 // before filespage: a text file tapped there opens here
 	imageview_init(cfg); // likewise, for a picture

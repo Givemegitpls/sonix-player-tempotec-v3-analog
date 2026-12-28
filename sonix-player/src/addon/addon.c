@@ -85,6 +85,7 @@ typedef struct {
 	char version[16];
 	addon_section_t section;
 	int order; // the manifest's `order`, 0 when it does not ask for a place
+	int api;   // the manifest's `api`: 1 (old addons) or SONIX_ADDON_API
 
 	// What the two files looked like when this slot was read and, if it is open,
 	// when the library was dlopen()ed.
@@ -203,7 +204,7 @@ static bool file_exists(const char *path) {
 // The manifest
 //
 //   {
-//     "api": 1,
+//     "api": 2,
 //     "title": "Example",
 //     "titles": {"Russian": "Пример"},
 //     "section": "streaming",          // streaming, music, wireless or more
@@ -330,10 +331,15 @@ static bool manifest_read(const char *path, addon_slot_t *slot) {
 	slot->unload_on_leave =
 		json_obj_str(&doc, root, "unload", unload, sizeof(unload)) && strcmp(unload, "leave") == 0;
 
-	if (api != SONIX_ADDON_API) {
+	// Old addons speak API 1: their structures are the same as API 2's (only
+	// the number changed), so the loader accepts both, calling the entry points
+	// with the number the manifest names, and warns the user when an API 1 addon
+	// is opened. Anything else is still a refused library, reported on tap.
+	slot->api = (int)api;
+	if (api != SONIX_ADDON_API && api != 1) {
 		// Not a reason to hide the tile: the sentence the user gets when they
 		// tap it says what is wrong, and it says it about a tile they can see.
-		fprintf(stderr, "addon: %s/%s speaks API %ld, this player speaks %d\n", slot->id, path, api,
+		fprintf(stderr, "addon: %s/%s speaks API %ld, this player speaks %d or 1\n", slot->id, path, api,
 				SONIX_ADDON_API);
 	}
 	ok = true;
@@ -1028,7 +1034,9 @@ static void slot_read(const char *sd_root, const char *entry_name) {
 
 	// A service's paths are the player's business before this library is ever
 	// opened: USB export, the sleep timer and the factory reset ask during boot.
-	if (slot->is_service || slot->owns_count > 0) {
+	// A cache_path alone counts too: an app addon with a cache to wipe must not
+	// have to claim owns_paths (which would mark its files as service tracks).
+	if (slot->is_service || slot->owns_count > 0 || slot->cache_path[0]) {
 		service_register_paths(slot->id, slot->owns_paths, slot->owns_count,
 							   slot->cache_path[0] ? slot->cache_path : NULL);
 	}
@@ -1289,6 +1297,14 @@ static void open_failed(const addon_slot_t *slot, const char *why) {
 }
 
 static bool lib_open(addon_slot_t *slot) {
+	if (slot->api != 1 && slot->api != SONIX_ADDON_API) {
+		fprintf(stderr, "addon: %s asks for API %d, this player speaks %d or 1\n", slot->id, slot->api,
+				SONIX_ADDON_API);
+		open_failed(slot, "API mismatch");
+		return false;
+	}
+	uint32_t api = (uint32_t)slot->api;
+
 	char path[ADDON_PATH_MAX];
 	snprintf(path, sizeof(path), "%s/addon.so", slot->dir);
 
@@ -1320,14 +1336,14 @@ static bool lib_open(addon_slot_t *slot) {
 		return false;
 	}
 
-	const sonix_addon_t *lib = entry(SONIX_ADDON_API);
+	const sonix_addon_t *lib = entry(api);
 	if (!lib) {
-		fprintf(stderr, "addon: %s refused API %d\n", path, SONIX_ADDON_API);
+		fprintf(stderr, "addon: %s refused API %u\n", path, api);
 		dlclose(handle);
 		open_failed(slot, "API mismatch");
 		return false;
 	}
-	if (lib->api != SONIX_ADDON_API || !lib->init) {
+	if (lib->api != api || !lib->init) {
 		fprintf(stderr, "addon: %s returned a descriptor for API %u with no init\n", path, lib->api);
 		dlclose(handle);
 		open_failed(slot, "API mismatch");
@@ -1345,8 +1361,8 @@ static bool lib_open(addon_slot_t *slot) {
 		open_failed(slot, "not hot-pluggable: no stop hook");
 		return false;
 	}
-	const sonix_addon_stop_t *stop = stop_entry(SONIX_ADDON_API);
-	if (!stop || stop->api != SONIX_ADDON_API || !stop->stop) {
+	const sonix_addon_stop_t *stop = stop_entry(api);
+	if (!stop || stop->api != api || !stop->stop) {
 		fprintf(stderr, "addon: %s offered no usable stop hook\n", path);
 		dlclose(handle);
 		open_failed(slot, "stop hook: API mismatch");
@@ -1360,7 +1376,7 @@ static bool lib_open(addon_slot_t *slot) {
 	sonix_addon_service_entry_fn service_entry =
 		(sonix_addon_service_entry_fn)(void (*)(void))dlsym(handle, SONIX_ADDON_SERVICE_ENTRY);
 	if (!dlerror() && service_entry) {
-		const sonix_addon_service_t *service = service_entry(SONIX_ADDON_API);
+		const sonix_addon_service_t *service = service_entry(api);
 		if (service && service->id) {
 			service_register(service);
 		} else if (slot->is_service) {
@@ -1451,6 +1467,11 @@ bool addon_open(int index) {
 		return false;
 	}
 	switch_screen(slot->screen);
+	if (slot->api == 1) {
+		char message[320];
+		lv_snprintf(message, sizeof(message), tr("addon_api_old_warning"), slot->title);
+		gui_notify_popup(message);
+	}
 	return true;
 }
 

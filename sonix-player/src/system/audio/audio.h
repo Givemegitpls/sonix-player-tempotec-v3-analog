@@ -144,6 +144,16 @@ void audio_stop();
 
 audio_status_t audio_get_status(void);
 
+// The level of the last decoded audio, 0..1000: RMS of the mono mix, and the
+// RMS of its low end (one-pole low-pass, 120 Hz). Measured on the decoded
+// frames before fade and software volume, so a quiet track moves it at any
+// volume; updated by the playback thread in ~15 ms windows across each buffer.
+// Lock-free and safe from any thread. 0 when nothing is playing, while paused
+// or stopped, and while an external source (AirPlay, a game, the receiver)
+// holds the output.
+int audio_get_level(void);
+int audio_get_low_level(void);
+
 // Returns true exactly once if the current track reached its end on its own
 // since the last call, clearing the internal flag. User-initiated stops
 // (audio_stop/audio_play) do NOT set it. Lets the controller distinguish a

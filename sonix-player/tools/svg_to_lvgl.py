@@ -111,6 +111,9 @@ ICONS = [
     # replaces play/pause instead of joining them, and shares their size.
     ("airplay-status.svg", "airplay_status", 26),
     ("sonixlink-status.svg", "sonixlink_status", 26),
+    # The status bar's network proxy indicator: shown while an addon (a
+    # WireGuard tunnel) has pointed the player's HTTP at a SOCKS5 proxy.
+    ("vpn-status.svg", "vpn_status", 26),
     # Detect changes, beside play/pause: looking over the card, then done.
     ("database-search.svg", "library_checking", 26),
     ("database-check.svg", "library_checked", 26),

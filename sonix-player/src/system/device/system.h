@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 typedef struct {
 	// Preferred block device, e.g. "/dev/mmcblk0p1". May be NULL: the player
@@ -99,6 +100,72 @@ bool storage_card_attached(void);
 // mount, and statvfs() or a write on the bare directory lands on the internal
 // storage instead of the card.
 bool storage_sd_ready(void);
+
+// The same question the card page asks: may this player touch the card now
+// (attached, mounted, not handed to a computer).
+bool storage_card_usable(void);
+
+// What the card's boot sector says about how it was last left: 1 when the
+// dirty flag is set (taken out or power lost while mounted), 0 clean, -1 when
+// the card's format is not one of FAT16/FAT32/exFAT or it was never read.
+// storage_probe_unclean() reads it; the storage layer calls it whenever it
+// finds the card.
+int storage_card_unclean(void);
+void storage_probe_unclean(const char *device);
+
+// The filesystem the kernel mounted the card as ("vfat", "exfat", ...), from
+// /proc/mounts. False when there is no card or it is not mounted.
+bool storage_card_fstype(char *out, size_t out_size);
+
+typedef enum {
+	STORAGE_FORMAT_OK,
+	STORAGE_FORMAT_UNSUPPORTED,
+	STORAGE_FORMAT_NO_CARD,
+	STORAGE_FORMAT_BUSY,
+	STORAGE_FORMAT_FAILED,
+	STORAGE_FORMAT_NOT_MOUNTED,
+} storage_format_result_t;
+
+// Formats the card as FAT32 with the firmware's own mkfs.fat. Only where that
+// program is on the device and this player owns the mount. Blocks: a thread of
+// its own.
+bool storage_format_supported(void);
+storage_format_result_t storage_format_card(void);
+bool storage_format_active(void);
+
+typedef enum {
+	STORAGE_EJECT_OK,
+	STORAGE_EJECT_UNSUPPORTED,
+	STORAGE_EJECT_NO_CARD,
+	STORAGE_EJECT_BUSY,
+	STORAGE_EJECT_FAILED,
+} storage_eject_result_t;
+
+// Stops playback, closes everything on the card, flushes it and unmounts it so
+// it can be taken out without losing data. The card stays out of use until it
+// is removed and inserted again. Blocks: a thread of its own.
+bool storage_eject_supported(void);
+bool storage_card_ejected(void);
+storage_eject_result_t storage_eject_card(void);
+
+typedef enum {
+	STORAGE_CHECK_CLEAN,
+	STORAGE_CHECK_LOST,
+	STORAGE_CHECK_REPAIRED,
+	STORAGE_CHECK_DAMAGED,
+	STORAGE_CHECK_UNSUPPORTED,
+	STORAGE_CHECK_NO_CARD,
+	STORAGE_CHECK_BUSY,
+	STORAGE_CHECK_FAILED,
+	STORAGE_CHECK_NOT_MOUNTED,
+} storage_check_result_t;
+
+// Whether the card is one the built-in check can read (FAT32 or exFAT). The
+// check takes the card off its mount, reads the whole tree and, with `repair`,
+// frees clusters no file owns when that is the only thing wrong
+// (system/device/fatcheck.h). Blocks: a thread of its own.
+bool storage_check_supported(void);
+storage_check_result_t storage_check_card(bool repair, uint64_t *lost_bytes);
 
 // Reopens whichever of the card's databases -- music, audiobooks, radio,
 // podcasts, thumbnails -- was deleted or replaced since it was opened. Called

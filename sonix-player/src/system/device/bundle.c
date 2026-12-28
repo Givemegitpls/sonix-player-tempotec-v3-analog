@@ -599,8 +599,14 @@ static bool identity_write(const char *assets_version) {
 		// whole point of recording it is that an old image stops being old.
 		char *brace = strrchr(text, '}');
 		long head = brace ? (long)(brace - text) : len;
-		if (snprintf(out, sizeof(out), "%.*s    \"assets_version\": \"%s\"\n}\n", (int)head, text,
-					 assets_version) >= (int)sizeof(out)) {
+		// The line before the closing brace may or may not carry its comma.
+		while (head > 0 && (text[head - 1] == '\n' || text[head - 1] == '\r' || text[head - 1] == ' ' ||
+							text[head - 1] == '\t')) {
+			head--;
+		}
+		bool need_comma = head > 0 && text[head - 1] != ',' && text[head - 1] != '{';
+		if (snprintf(out, sizeof(out), "%.*s%s\n    \"assets_version\": \"%s\"\n}\n", (int)head, text,
+					 need_comma ? "," : "", assets_version) >= (int)sizeof(out)) {
 			free(text);
 			return false;
 		}

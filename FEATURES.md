@@ -32,6 +32,7 @@ This is everything Sonix Player can do today, on both the **R1** and the **R3 Pr
 - **Split artists and genres** - a track with "A & B" or "A feat. B" shows up under both names. You choose the symbols that split them, and you can add names that must never be split.
 - **Join albums** - tracks of the same album in the same folder become one album, even if the artists are different.
 - **Detect changes** - new tracks are added by themselves when the player starts, when the microSD goes back in, after USB or after Wi-Fi transfer. It can also pick up tracks you retagged.
+- **Check for new music** - pull down on the Music page or at the top of its lists (All tracks, Albums, Artists...), or use Settings > Music > Scan options, to run the same check right away. It asks first, adds the new tracks and takes out the deleted ones without scanning again, says how many changed, and brings the list on screen up to date. The pull can be switched off on the same settings page.
 - **Alternative album view** - the album opens with its big cover on top, with title, artist, genre and year, and the tracks underneath.
 - **Tapping an artist, a genre or a year** can open its albums instead of its tracks.
 - **Show artist** under the title in the lists you choose.
@@ -104,13 +105,8 @@ This is everything Sonix Player can do today, on both the **R1** and the **R3 Pr
 - **Radio** - thousands of stations by country, language or genre, plus search, favourites and recently played. MP3, AAC and FLAC stations.
   > **My stations** - write your own list in a `radio.txt` file in the root of the card, one station per line: `name, address`.
 - **ListenBrainz** - scrobbles what you listen to to ListenBrainz with a user token. Without Wi-Fi the plays are kept and sent the next time the player connects.
-
-> [!NOTE]
-> **last.fm**
->
-> The code fully supports last.fm, but the standard Sonix OS release does not have this feature enabled due to issues with sourcing the API keys for it.
-> 
-> To re-enable it (if you are forking Sonix) just edit `musicsettings.c`, uncommenting the lines for initializing last.fm and for adding the last.fm settings to the page. Also edit `main.c` to uncomment the `lastfm_init()` call.
+- **Last.fm** - scrobbles what you listen to Last.fm with a user session. Sign in from Music settings → Last.fm by scanning the QR code with your phone, signing in on that site, then pressing Done on the player. Without Wi-Fi the plays wait and are sent on the next connection.
+  > An addon: `Addons/lastfm/` on the card. Nothing of it is in the firmware.
 
 ## Podcasts
 
@@ -142,14 +138,17 @@ This is everything Sonix Player can do today, on both the **R1** and the **R3 Pr
 
 ## E-books
 
-> `.epub` files go in the `Ebook` folder.
+> An addon: `Addons/ebook/` on the card. Nothing of it is in the firmware.
 
-- EPUB 2 and 3, with covers, pictures, headings, lists, quotes and the table of contents.
-- Japanese books that are written vertically are shown vertically.
-- Text size, line spacing, word spacing and margins.
-- Three reading themes (Paper, Sepia, Night) and three page-turn animations.
-- **Bookmarks** - double tap the top of a page. Up to 64 per book.
-- **Reading bar** at the bottom with chapter, page, progress, battery and clock, each one optional.
+## SD card
+
+*Settings → System → SD card* — the card's state and its maintenance:
+
+- **Used and free space**, the **file system** (FAT32, exFAT, NTFS) and whether the card was **removed safely** (a card taken out or losing power while in use shows its dirty flag).
+- **Check card** — reads the whole tree of a FAT32 or exFAT card with the mount off and frees clusters no file owns (lost space left by an interrupted write), without touching any file. Other errors are reported and left for a computer. Built into the player, no `fsck` on the device.
+- **Speed test** — measures write and read speed with a 16 MB file, and checks the data read back.
+- **Safely remove card** — stops playback, closes everything on the card, flushes it and unmounts it so it can be taken out without losing data.
+- **Format card** — formats the card as FAT32 (two confirmations, battery above 30% or charging).
 
 ## More
 
@@ -188,7 +187,7 @@ This is everything Sonix Player can do today, on both the **R1** and the **R3 Pr
 - **Double click** - two quick presses of a button do the action you choose.
 - **In-line remote** - on wired headphones: one click play/pause, two clicks next, three clicks previous. USB-C headphones with buttons work too.
 - **Lock the buttons** with the screen off: volume down + power. The power button and the remote always work.
-- **Keyboard** - eleven layouts (English, Italian, German, Spanish, French, Dutch, Polish, Brazilian Portuguese, Czech, Russian, Japanese), as a full keyboard or as a phone keypad (T9). Japanese types romaji as hiragana or katakana, has a ten-key kana pad (tap a key again, or flick it, for the next kana of its row) and offers kanji candidates for the hiragana before the caret.
+- **Keyboard** - thirteen layouts (English, Italian, German, Spanish, French, Dutch, Polish, Brazilian Portuguese, Czech, Russian, Ukrainian, Norwegian, Japanese), as a full keyboard or as a phone keypad (T9). Japanese types romaji as hiragana or katakana, has a ten-key kana pad (tap a key again, or flick it, for the next kana of its row) and offers kanji candidates for the hiragana before the caret.
 - **Screenshots** - turn them on in Settings > More, then press volume up + power to save the screen to the card.
 
 ## Screen and appearance
@@ -203,7 +202,7 @@ This is everything Sonix Player can do today, on both the **R1** and the **R3 Pr
 
 ## Power and battery
 
-- **Standby** after the time you choose, and **auto power-off** when nothing is playing.
+- **Standby** after the time you choose, and **auto power-off** when nothing is playing. Standby wait is a slider with preset times from 1 min up to 720 min (12 h), plus a **Custom** field for any minute in `1-720`.
 - **Battery screen when off** - plug in the charger with the player off and you see the battery level. Press the power button to see it again, hold it to start the player.
 - **Charge limit** - stop charging before 100% to make the battery last longer: at 80% on the R1, or anywhere from 80% to 100% on the R3 Pro II. On the R1 you can also limit the charging current to 500 mA.
 - **Low battery** - a warning at 5%, and at 1% the player turns itself off with a 10 second countdown, also in standby.

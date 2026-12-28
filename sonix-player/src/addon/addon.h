@@ -52,7 +52,12 @@
 // against another number is refused with a sentence rather than a SIGSEGV:
 // both halves are C structs, and a field added in the middle is a crash in a
 // place that has nothing to do with the change.
-#define SONIX_ADDON_API 1
+//
+// API 1 is still accepted: its structures are the same as API 2's (only the
+// number changed), so the loader calls an API 1 addon with 1 and warns on open
+// that it may not work correctly, until its author updates it. Anything older
+// or newer is refused.
+#define SONIX_ADDON_API 2
 
 #define ADDON_ID_MAX 32
 #define ADDON_TITLE_MAX 64

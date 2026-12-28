@@ -50,14 +50,18 @@ ENV DEBIAN_FRONTEND=noninteractive
 #   patch             rockboxdev.sh applies rockboxdev/toolchain-patches/
 #   git               the Makefile clones LVGL 9.6 when sonix-player/lvgl is
 #                     absent
-#   python3           generate_compile_commands.py, which `make target` runs
+#   python3           generate_compile_commands.py, which `make target` runs;
+#                     also the Books native-reader helper build script
+#   cmake             builds libarchive for the Books native reader helper
+#                     (books/tools/native-reader/build.py); the rest of the
+#                     helper uses the autotools already listed above
 #   file, p7zip-full  looking at a .upt and at the binaries: `file sonix_player`,
 #                     `7z l v3_analog.upt`
 #   ca-certificates   https for all of the above
 RUN apt-get update && apt-get install -y --no-install-recommends \
 		build-essential autoconf automake libtool libtool-bin texinfo pkg-config \
 		libgmp-dev libmpfr-dev libmpc-dev gawk bison gtk-doc-tools \
-		wget git xz-utils bzip2 patch file python3 p7zip-full ca-certificates \
+		cmake wget git xz-utils bzip2 patch file python3 p7zip-full ca-certificates \
 	&& rm -rf /var/lib/apt/lists/*
 
 # Nothing is built into the image. The tree is mounted at its own absolute path

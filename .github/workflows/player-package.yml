@@ -193,6 +193,14 @@ jobs:
             "${{ steps.names.outputs.board }}" \
             "$out"
 
+      - name: The package is the shape the player reads
+        # make_bundle.py checked the bundle before it was folded in; the archive
+        # that actually ships is the folded one, and its layout, digests, modes
+        # and reserved-path exclusions are re-read from the bytes here.
+        run: |
+          python3 sonix-player/tools/make_bundle.py --check \
+            "dist/${{ steps.names.outputs.board }}/sonix-player-update-${{ steps.names.outputs.board }}.tar"
+
       - name: Firmware payload (what the browser page builds images from)
         # The same binaries and asset trees, packed the way web/ needs them. It
         # travels as a release asset, so the page can offer this version later.

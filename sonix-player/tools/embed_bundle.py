@@ -59,8 +59,10 @@ def main(argv: list[str]) -> int:
         if names[:2] != ["manifest.json", "sonix_player"]:
             die(f"{bundle} is not a bundle: it starts with {names[:2]}")
         manifest = src.extractfile("manifest.json").read()
-        order = [m.name for m in src.getmembers()][2:]
-        members = {name: src.extractfile(name).read() for name in order}
+        entries = src.getmembers()[2:]
+        order = [m.name for m in entries]
+        members = {m.name: src.extractfile(m).read() for m in entries}
+        modes = {m.name: m.mode & 0o777 for m in entries}
 
     with tarfile.open(package, "r") as src:
         existing = [m.name for m in src.getmembers()]
@@ -75,7 +77,7 @@ def main(argv: list[str]) -> int:
         add(out, "sonix_player", player, 0o755)
         add(out, "bundle.json", manifest, 0o644)
         for name in order:
-            add(out, "res/" + name, members[name], 0o644)
+            add(out, "res/" + name, members[name], modes[name])
     tmp.replace(package)
 
     print(f"embed_bundle: {package} now carries {len(order)} files of {bundle.name} "

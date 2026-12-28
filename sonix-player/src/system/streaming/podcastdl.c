@@ -199,7 +199,7 @@ static bool download_body(job_t *job) {
 	if (!st) {
 		return false;
 	}
-	if (!http_stream_open(st, job->episode.enclosure, DL_TIMEOUT_SECS)) {
+	if (!http_stream_open(st, job->episode.enclosure, &(http_stream_opts_t){ .timeout_secs = DL_TIMEOUT_SECS })) {
 		fprintf(stderr, "podcastdl: %s does not open\n", job->episode.enclosure);
 		free(st);
 		return false;

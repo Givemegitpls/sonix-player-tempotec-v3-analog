@@ -51,6 +51,8 @@
   audio_get_current_file;
   audio_get_dsd_multiple;
   audio_get_gapless;
+  audio_get_level;
+  audio_get_low_level;
   audio_get_output_device;
   audio_get_progress;
   audio_get_speed;
@@ -194,6 +196,7 @@
   bundle_trial_expired;
   card_root_of_db_path;
   card_root_reconcile;
+  cardtest_run;
   change_volume;
   change_volume_percent;
   chapters_init;
@@ -226,7 +229,6 @@
   clock_zone_name;
   clocklabel_create;
   clocklabel_refresh;
-  config_ebook_store;
   config_get;
   config_get_bool;
   config_get_int;
@@ -240,7 +242,6 @@
   config_store_get;
   config_store_get_int;
   config_store_init;
-  config_store_move_section;
   config_store_path;
   config_store_save;
   config_store_set;
@@ -398,6 +399,7 @@
   factoryreset_clear_stock_data;
   factoryreset_run;
   factoryreset_supported;
+  fatcheck_run;
   file_identity_changed;
   file_identity_read;
   file_matches;
@@ -487,6 +489,9 @@
   http_get_ex;
   http_last_error;
   http_last_final_url;
+  http_proxy_active;
+  http_proxy_clear;
+  http_proxy_set;
   http_request;
   http_stream_close;
   http_stream_open;
@@ -739,6 +744,7 @@
   icon_volume_high;
   icon_volume_low;
   icon_volume_mute;
+  icon_vpn_status;
   icon_wifi;
   icon_wifi_high;
   icon_wifi_low;
@@ -810,6 +816,7 @@
   library_artist_exceptions_free;
   library_artist_separators;
   library_card_returned;
+  library_check_now;
   library_close;
   library_collate_listorder;
   library_detect_changes;
@@ -3167,6 +3174,9 @@
   powermenu_show;
   profiler_set_notify;
   profiler_start;
+  pulldown_active;
+  pulldown_attach;
+  pulldown_set_enabled;
   quickpanel_blocked;
   quickpanel_button_icon;
   quickpanel_button_tag;
@@ -3306,9 +3316,10 @@
   settingsrow_title_corner_slots;
   settingsrow_toggle;
   settingsrow_toggle_duration;
+  settingsrow_toggle_expandable;
+  settingsrow_toggle_expanded;
   settingsrow_toggle_pills;
   settingsrow_toggle_slider;
-  settingsrow_toggle_slider_expanded;
   setupwifi_init;
   setupwifi_show;
   sha1;
@@ -3326,6 +3337,8 @@
   sleeptimer_running;
   sleeptimer_set_enabled;
   sleeptimer_set_minutes;
+  socks5_connect;
+  socks5_parse_proxy;
   sonix_jd_decomp;
   sonix_jd_mcu_load;
   sonix_jd_mcu_output;
@@ -3372,7 +3385,19 @@
   stbi_zlib_decode_noheader_buffer;
   stbi_zlib_decode_noheader_malloc;
   storage_card_attached;
+  storage_card_ejected;
   storage_card_files_recheck;
+  storage_card_fstype;
+  storage_card_unclean;
+  storage_card_usable;
+  storage_check_card;
+  storage_check_supported;
+  storage_eject_card;
+  storage_eject_supported;
+  storage_format_active;
+  storage_format_card;
+  storage_format_supported;
+  storage_probe_unclean;
   storage_recheck_card;
   storage_release_for_shutdown;
   storage_sd_device;

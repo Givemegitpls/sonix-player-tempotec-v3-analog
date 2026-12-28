@@ -3,6 +3,7 @@
 #include "http.h"
 
 #include "src/system/net/tls.h"
+#include "src/system/net/socks5.h"
 #include "src/system/core/lang.h"
 
 #include <stdarg.h>
@@ -54,6 +55,71 @@ static void set_last_error(const char *fmt, ...) {
 
 const char *http_last_error(void) {
 	return last_error[0] ? last_error : NULL;
+}
+
+// ---------------------------------------------------------------------------
+// The proxy an addon (a WireGuard one, typically) points the player at
+// ---------------------------------------------------------------------------
+//
+// One string under a lock; every connect copies it and lets go before any
+// network call. The player never owns the tunnel: it only knows where its
+// SOCKS5 front end listens, and clears the string when the addon stops.
+
+static pthread_mutex_t proxy_lock = PTHREAD_MUTEX_INITIALIZER;
+static char proxy_url[128];
+
+bool http_proxy_set(const char *url) {
+	if (!url || !url[0]) {
+		http_proxy_clear();
+		return true;
+	}
+	char host[96];
+	int port = 0;
+	if (!socks5_parse_proxy(url, host, sizeof(host), &port)) {
+		return false;
+	}
+	pthread_mutex_lock(&proxy_lock);
+	snprintf(proxy_url, sizeof(proxy_url), "%s", url);
+	pthread_mutex_unlock(&proxy_lock);
+	printf("http: proxy set to %s\n", url);
+	return true;
+}
+
+void http_proxy_clear(void) {
+	pthread_mutex_lock(&proxy_lock);
+	bool had = proxy_url[0] != '\0';
+	proxy_url[0] = '\0';
+	pthread_mutex_unlock(&proxy_lock);
+	if (had) {
+		printf("http: proxy cleared\n");
+	}
+}
+
+bool http_proxy_active(void) {
+	pthread_mutex_lock(&proxy_lock);
+	bool on = proxy_url[0] != '\0';
+	pthread_mutex_unlock(&proxy_lock);
+	return on;
+}
+
+static void proxy_copy(char *out, size_t size) {
+	pthread_mutex_lock(&proxy_lock);
+	snprintf(out, size, "%s", proxy_url);
+	pthread_mutex_unlock(&proxy_lock);
+}
+
+// The card's own HTTP-side neighbours: a radio station is never loopback, and
+// a login or transfer page is not ours to tunnel. Everything else goes through
+// the proxy when one is set.
+static bool is_local_host(const char *host) {
+	if (!host || !host[0]) {
+		return false;
+	}
+	if (strcasecmp(host, "localhost") == 0 || strncmp(host, "127.", 4) == 0 || strcmp(host, "::1") == 0) {
+		return true;
+	}
+	size_t len = strlen(host);
+	return len > 6 && strcasecmp(host + len - 6, ".local") == 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -193,6 +259,25 @@ static void dns_follow_resolv_conf(void) {
 // is what keeps a station that goes quiet from holding the radio thread: the
 // read comes back EAGAIN and the caller can give up.
 static int connect_to(const char *host, int port, int timeout_secs) {
+	char proxy[sizeof(proxy_url)];
+	proxy_copy(proxy, sizeof(proxy));
+	if (proxy[0] && !is_local_host(host)) {
+		char proxy_host[96];
+		int proxy_port = 0;
+		if (!socks5_parse_proxy(proxy, proxy_host, sizeof(proxy_host), &proxy_port)) {
+			set_last_error(tr("http_proxy_failed"));
+			return -1;
+		}
+		char reason[64] = "";
+		int fd = socks5_connect(proxy_host, proxy_port, host, port, timeout_secs, reason, sizeof(reason));
+		if (fd < 0) {
+			fprintf(stderr, "http: proxy %s failed for %s:%d: %s\n", proxy, host, port, reason);
+			set_last_error(tr("http_proxy_failed"));
+			return -1;
+		}
+		return fd;
+	}
+
 	char service[16];
 	snprintf(service, sizeof(service), "%d", port);
 
@@ -915,8 +1000,10 @@ static conn_t stream_conn(http_stream_t *st) {
 	return c;
 }
 
-static bool stream_open_once(http_stream_t *st, const char *url, int timeout_secs, int *status_out,
-							 char *location, size_t location_size) {
+// Source: CookieCaptainD/sonix-player, branch feat/soundcloud-17, commit
+// 7010f05cc/30ad720185 (extra headers on the first request only).
+static bool stream_open_once(http_stream_t *st, const char *url, const char *extra_headers, int timeout_secs,
+							 int *status_out, char *location, size_t location_size) {
 	url_t u;
 	if (!url_parse(url, &u)) {
 		return false;
@@ -938,7 +1025,12 @@ static bool stream_open_once(http_stream_t *st, const char *url, int timeout_sec
 	char host_header[300];
 	host_header_value(&u, host_header, sizeof(host_header));
 
-	char request[2600];
+	// Source: CookieCaptainD/sonix-player, branch feat/soundcloud-17, commit
+	// 7010f05cc/30ad720185: signed audio URLs run to two thousand characters,
+	// and an OAuth header adds several hundred more. The old 2600-byte buffer
+	// cut both; snprintf's length check below is only useful if the buffer can
+	// hold a real request.
+	char request[4096];
 	int n = snprintf(request, sizeof(request),
 					 "GET %s HTTP/1.1\r\n" // 1.1: a server behind a proxy may refuse 1.0 with 426
 					 "Host: %s\r\n"
@@ -946,8 +1038,9 @@ static bool stream_open_once(http_stream_t *st, const char *url, int timeout_sec
 					 "Icy-MetaData: 1\r\n"
 					 "Accept: */*\r\n"
 					 "Connection: close\r\n" // no keep-alive: the body is framed by close when unchunked
+					 "%s"
 					 "\r\n",
-					 u.path, host_header);
+					 u.path, host_header, extra_headers ? extra_headers : "");
 	// As above: snprintf returns what it would have written, not what it did.
 	if (n <= 0 || (size_t)n >= sizeof(request) || !conn_write_all(&conn, request, (size_t)n)) {
 		conn_close(&conn);
@@ -971,12 +1064,16 @@ static bool stream_open_once(http_stream_t *st, const char *url, int timeout_sec
 	// 0-1300630/1300631", Content-Length the whole file -- so refusing it made
 	// every Piped track fail to start, with nothing in the log to say why
 	// (measured 2026-12-06 against a local instance). A 206 that starts
-	// anywhere but byte 0 is a different thing: that one is a piece, and a
-	// player handed a piece would play from the middle of the track.
+	// anywhere but byte 0 is a different thing for a caller that expected a
+	// whole file -- unless the caller itself sent a Range header (the ranged
+	// window downloaders in yandex/zvuk/youtube/ytm): then the piece is
+	// exactly what it asked for and is streamed, not buffered.
+	const bool requested_range = extra_headers && (strstr(extra_headers, "Range:") != NULL ||
+												  strstr(extra_headers, "range:") != NULL);
 	bool whole_file = status == 200;
 	if (status == 206) {
 		char range[64];
-		whole_file = !header_value(headers, "Content-Range", range, sizeof(range)) ||
+		whole_file = requested_range || !header_value(headers, "Content-Range", range, sizeof(range)) ||
 					 strncmp(range, "bytes 0-", 8) == 0;
 	}
 	if (!whole_file) {
@@ -1027,21 +1124,29 @@ static bool stream_open_once(http_stream_t *st, const char *url, int timeout_sec
 	return true;
 }
 
-bool http_stream_open(http_stream_t *st, const char *url, int timeout_secs) {
-	if (!st || !url) {
+// Source: CookieCaptainD/sonix-player, branch feat/soundcloud-17, commit
+// 7010f05cc/30ad720185 (extra headers on the first request only); unified into
+// this player's single http_stream_open() with http_stream_opts_t at API 2.
+bool http_stream_open(http_stream_t *st, const char *url, const http_stream_opts_t *opts) {
+	if (!st || !url || !opts) {
 		return false;
 	}
+	const char *extra_headers = opts->extra_headers;
+	int timeout_secs = opts->timeout_secs;
 	memset(st, 0, sizeof(*st));
 	st->fd = -1;
 	clear_last_error();
 
-	char current[2600];
+	char current[4096];
 	snprintf(current, sizeof(current), "%s", url);
 
 	for (int hop = 0; hop <= HTTP_MAX_REDIRECTS; hop++) {
 		int status = 0;
 		char location[2048] = "";
-		if (stream_open_once(st, current, timeout_secs, &status, location, sizeof(location))) {
+		// One chance for the headers. A 302 from an API to its CDN is the
+		// common case, and the CDN must never see the caller's token.
+		if (stream_open_once(st, current, hop == 0 ? extra_headers : NULL, timeout_secs, &status, location,
+							 sizeof(location))) {
 			return true;
 		}
 		if (status < 300 || status >= 400 || !location[0]) {

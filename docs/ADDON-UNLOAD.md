@@ -145,7 +145,8 @@ where nothing can be kept.
 ### What is not changed
 
 - `sonix_addon_entry()` / `sonix_addon_stop_entry()` and both structures: no
-  field, no new symbol, `SONIX_ADDON_API` stays `1`.
+  new field and no new symbol. The API number moved to `2` later, and the loader
+  still accepts API 1 addons (calling them with `1` and warning on open).
 - `addon_card_gone()` still unloads every addon, services included.
 - Services, `service_register_paths()`, caches and queues are untouched.
 

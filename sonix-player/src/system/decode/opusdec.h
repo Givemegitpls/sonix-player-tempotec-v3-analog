@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "src/system/decode/growfile.h"
+
 // Opus in an Ogg container: .opus files.
 //
 // Unlike AAC and libsndfile, this library is not borrowed from the firmware.
@@ -23,13 +25,20 @@
 typedef struct opusdec opusdec_t;
 
 // NULL when the file does not open or is not valid Opus; the reason goes to the
-// log.
-opusdec_t *opusdec_open(const char *filepath);
+// log. `growing` is the growfile reader for a file that is still downloading
+// (the decoder reads through it and the caller owns/closes it), or NULL for an
+// ordinary file.
+opusdec_t *opusdec_open(const char *filepath, growfile_t *growing);
 void opusdec_close(opusdec_t *o);
 
 int opusdec_channels(const opusdec_t *o);
 int opusdec_sample_rate(const opusdec_t *o); // always 48000
 uint64_t opusdec_total_frames(const opusdec_t *o);
+
+// False while this decoder was opened on a growing file: opusfile's callbacks
+// are non-seekable in that mode, so op_pcm_seek() cannot work until the track
+// is opened again as a complete file.
+bool opusdec_seekable(const opusdec_t *o);
 
 // Interleaved 16-bit frames. Returns how many were actually written; 0 means
 // end of stream.

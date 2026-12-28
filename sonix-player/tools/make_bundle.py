@@ -185,7 +185,13 @@ def check_archive(path: Path) -> int:
             reason = forbidden(entry["path"])
             if reason:
                 problems.append(f"{entry['path']}: {reason}")
-            data = tar.extractfile(member_of(entry["path"])).read()
+            member = tar.getmember(member_of(entry["path"]))
+            mode = member.mode & 0o777
+            if mode != entry["mode"]:
+                problems.append(
+                    f"{entry['path']} has mode {mode:o}, the manifest says {entry['mode']:o}"
+                )
+            data = tar.extractfile(member).read()
             if len(data) != entry["size"]:
                 problems.append(f"{entry['path']} is {len(data)} bytes, the manifest says {entry['size']}")
             if sha256(data) != entry["sha256"]:
@@ -326,8 +332,9 @@ def main(argv: list[str]) -> int:
     with tarfile.open(out, "w", format=tarfile.USTAR_FORMAT) as tar:
         tar_add(tar, "manifest.json", manifest_bytes, 0o644)
         tar_add(tar, "sonix_player", player, 0o755, executable=True)
-        for path in known:
-            tar_add(tar, path, blobs[path], 0o644)
+        for entry in files:
+            path = entry["path"]
+            tar_add(tar, path, blobs[path], entry["mode"])
 
     total = sum(f["size"] for f in files) + len(player)
     print(

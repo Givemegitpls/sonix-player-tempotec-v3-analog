@@ -82,9 +82,17 @@ lv_obj_t *settingsrow_toggle_slider(lv_obj_t *parent, const char *name, int step
 									lv_obj_t **value_out, lv_obj_t **slider_out, lv_event_cb_t toggle_cb,
 									lv_event_cb_t slider_cb);
 
-// Grows the card to show the slider, or collapses it to a plain toggle row.
-// Call it whenever the switch changes (and once at startup).
-void settingsrow_toggle_slider_expanded(lv_obj_t *card, bool expanded);
+// Makes a toggle card expandable: when collapsed it looks like a plain toggle
+// row; when expanded it shows `content` below the name/switch. The card must be
+// built at its open height before this is called (the open height is captured
+// from the card, the closed height is a standard row). `content` is a single
+// object (a slider, a button, or a group) that is shown/hidden as a whole.
+void settingsrow_toggle_expandable(lv_obj_t *card, lv_obj_t *name, lv_obj_t *toggle, lv_obj_t *content);
+
+// Grows the card to show its content, or collapses it to a plain toggle row.
+// Works for any card made with settingsrow_toggle_expandable() (including one
+// built by settingsrow_toggle_slider()).
+void settingsrow_toggle_expanded(lv_obj_t *card, bool expanded);
 
 // ---------------------------------------------------------------------------
 // Pill cards

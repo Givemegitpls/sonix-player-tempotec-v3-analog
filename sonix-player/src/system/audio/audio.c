@@ -331,6 +331,132 @@ static volatile bool track_starting;
 static volatile bool pcm_opening;
 static volatile long quiet_since_ms;
 
+// ---------------------------------------------------------------------------
+// Level metering for addons
+//
+// The last decoded audio, in the two numbers a beat detector can use without
+// decoding anything itself: the RMS of the mono mix and the RMS of its low end
+// (one-pole low-pass, 120 Hz), each 0..1000. Measured on the decoded frames
+// before volume, fade or any output gain, so a quiet track still moves it at
+// any volume. Written by the playback thread in ~15 ms windows across each
+// buffer, read lock-free from any thread. Zero when nothing plays, on pause or
+// stop, and while an external source (AirPlay, a game, the receiver) holds the
+// output.
+#define LEVEL_WINDOW_MS 15
+#define LEVEL_LOW_HZ 120
+
+static volatile int level_value;
+static volatile int low_level_value;
+static volatile int level_live;
+static int32_t level_low_state; // playback thread only
+
+static int level_isqrt(int64_t v) {
+	if (v <= 0) {
+		return 0;
+	}
+	int64_t x = v;
+	int64_t y = (x + 1) / 2;
+	while (y < x) {
+		x = y;
+		y = (x + v / x) / 2;
+	}
+	return x > 32768 ? 32768 : (int)x;
+}
+
+static void audio_level_reset(void) {
+	__atomic_store_n(&level_live, 0, __ATOMIC_RELAXED);
+	__atomic_store_n(&level_value, 0, __ATOMIC_RELAXED);
+	__atomic_store_n(&low_level_value, 0, __ATOMIC_RELAXED);
+}
+
+static void audio_level_feed(const void *buffer, int frames, int channels, int bits, int sample_rate) {
+	if (!buffer || frames <= 0) {
+		return;
+	}
+	int ch = channels > 0 ? channels : 1;
+	int rate = sample_rate > 0 ? sample_rate : 44100;
+	// 1 - exp(-2*pi*fc/fs) ~= 2*pi*fc/fs, fixed point /32768. 2*pi*120*32768
+	// = 24,707,072.
+	int alpha = (int)(24707072LL / rate);
+	if (alpha < 1) {
+		alpha = 1;
+	}
+	if (alpha > 32767) {
+		alpha = 32767;
+	}
+	int win = (rate * LEVEL_WINDOW_MS) / 1000;
+	if (win < 1) {
+		win = 1;
+	}
+	if (!__atomic_load_n(&level_live, __ATOMIC_RELAXED)) {
+		level_low_state = 0; // fresh start after a pause, a stop or a track change
+	}
+	const short *s16 = buffer;
+	const int32_t *s32 = buffer;
+	int done = 0;
+	while (done < frames) {
+		int n = frames - done;
+		if (n > win) {
+			n = win;
+		}
+		int64_t sum_sq = 0;
+		int64_t low_sq = 0;
+		for (int i = 0; i < n; i++) {
+			int at = (done + i) * ch;
+			int64_t acc = 0;
+			if (bits == 16) {
+				for (int c = 0; c < ch; c++) {
+					acc += s16[at + c];
+				}
+			} else {
+				for (int c = 0; c < ch; c++) {
+					acc += s32[at + c];
+				}
+			}
+			int32_t mono = bits == 16 ? (int32_t)(acc / ch) : (int32_t)((acc / ch) >> 16);
+			if (mono > 32767) {
+				mono = 32767;
+			} else if (mono < -32768) {
+				mono = -32768;
+			}
+			sum_sq += (int64_t)mono * mono;
+			int64_t diff = (int64_t)mono - level_low_state;
+			level_low_state += (int32_t)((diff * alpha) >> 15);
+			low_sq += (int64_t)level_low_state * level_low_state;
+		}
+		int rms = level_isqrt(sum_sq / n);
+		int low_rms = level_isqrt(low_sq / n);
+		int level = (rms * 1000 + 16384) / 32768;
+		int low = (low_rms * 1000 + 16384) / 32768;
+		if (level > 1000) {
+			level = 1000;
+		}
+		if (low > 1000) {
+			low = 1000;
+		}
+		__atomic_store_n(&level_value, level, __ATOMIC_RELAXED);
+		__atomic_store_n(&low_level_value, low, __ATOMIC_RELAXED);
+		__atomic_store_n(&level_live, 1, __ATOMIC_RELAXED);
+		done += n;
+	}
+}
+
+int audio_get_level(void) {
+	if (!__atomic_load_n(&level_live, __ATOMIC_RELAXED) || audio_external_active()) {
+		return 0;
+	}
+	int v = __atomic_load_n(&level_value, __ATOMIC_RELAXED);
+	return v < 0 ? 0 : (v > 1000 ? 1000 : v);
+}
+
+int audio_get_low_level(void) {
+	if (!__atomic_load_n(&level_live, __ATOMIC_RELAXED) || audio_external_active()) {
+		return 0;
+	}
+	int v = __atomic_load_n(&low_level_value, __ATOMIC_RELAXED);
+	return v < 0 ? 0 : (v > 1000 ? 1000 : v);
+}
+
 // The result of the last open_pcm_device(): 0, or the negative error that
 // made it give up. play_file() reads it to tell a device that cannot do S32
 // from a driver that has run out of memory.
@@ -3226,6 +3352,11 @@ static void play_wav_file(const char *filepath) {
 			break;
 		}
 
+		// Level for addons, before fade and volume: the decoded audio itself.
+		if (frames_read > 0) {
+			audio_level_feed(buffer, frames_read, info.channels, info.out_bits, info.sample_rate);
+		}
+
 		snd_pcm_uframes_t frames_to_write = (snd_pcm_uframes_t)frames_read;
 		if (fade_enabled && !pure_now()) {
 			int gain = fade_gain_q10((double)bytes_played / bytes_per_sec, (double)info.data_size / bytes_per_sec);
@@ -3596,6 +3727,12 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 			double target = seek_target_secs;
 			seek_request = false;
 			pthread_mutex_unlock(&audio_mutex);
+
+			if (dec && !decoder_seek_supported(dec)) {
+				// A growing Opus stream cannot seek by design; keep playing and
+				// let the next loop refresh the bar from bytes_played.
+				continue;
+			}
 
 			uint64_t target_frame = (uint64_t)(target * sample_rate);
 			if (target_frame > total_frames) {
@@ -4017,6 +4154,16 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 			break;
 		}
 
+		// Level for addons, before fade and volume: the decoded PCM itself.
+		// A DoP stream is not PCM and meters as noise, so it stays silent.
+		if (frames_read > 0) {
+			if (passthrough) {
+				audio_level_reset();
+			} else {
+				audio_level_feed(buffer, (int)frames_read, channels, out_bits, out_rate);
+			}
+		}
+
 		// The fade is a gain, so it is one more thing a DoP stream cannot have.
 		if (fade_enabled && !passthrough && !pure_now()) {
 			int gain = fade_gain_q10((double)bytes_played / bytes_per_sec, (double)total_frames / sample_rate);
@@ -4157,6 +4304,7 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 }
 
 static void play_file(const char *filepath) {
+	audio_level_reset();
 	// One line in, one line out: with these, the log answers by itself
 	// whether a track that "never started" was never picked up, failed to
 	// open, or started and ended at once.
@@ -4197,6 +4345,7 @@ static void play_file(const char *filepath) {
 	} else {
 		play_decoded_file(filepath, format);
 	}
+	audio_level_reset();
 	// A held stream may still be playing out its last buffer.
 	playback_set_rt(true);
 
@@ -4584,6 +4733,7 @@ bool audio_suspend_freeze(int timeout_ms) {
 
 void audio_pause(void) {
 	printf("pausing\n");
+	audio_level_reset();
 	pthread_mutex_lock(&audio_mutex);
 	audio_command = AUDIO_CMD_PAUSE;
 
@@ -4630,6 +4780,7 @@ void audio_resume(void) {
 
 void audio_stop(void) {
 	printf("stopping\n");
+	audio_level_reset();
 	pthread_mutex_lock(&audio_mutex);
 	audio_command = AUDIO_CMD_STOP;
 	playback_status = AUDIO_STATUS_STOPPED;
@@ -4908,6 +5059,7 @@ static bool external_wait_closed(int ms) {
 #define EXTERNAL_YIELD_WAIT_MS 1000
 
 bool audio_external_begin_latency(int sample_rate, int channels, int bits, int buffer_ms) {
+	audio_level_reset(); // an external source is not the player's music
 	// A PCM held by gapless occupies the DAC. Callers here want to open one of
 	// their own on the same device, and without this they find it busy right
 	// after a track has ended on its own.

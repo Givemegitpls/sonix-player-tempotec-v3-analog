@@ -21,7 +21,11 @@
 // filled on the UI thread before the pages that use them exist, and a service is
 // only ever appended (a card change rewrites declared[] under the same rules the
 // addon registry uses -- on the UI thread, before anything reads it again).
-#define DECLARED_MAX SERVICE_MAX
+// Manifest declarations are not only services: any addon that owns paths or
+// declares a cache (addonstore, gearboy) is here too, so this table is larger
+// on its own. `open_services` above only holds libraries that registered
+// sonix_addon_service_entry -- the streaming services proper.
+#define DECLARED_MAX 32
 
 typedef struct {
 	char id[32];

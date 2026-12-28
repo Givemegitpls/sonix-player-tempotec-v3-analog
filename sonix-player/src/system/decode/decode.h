@@ -158,6 +158,11 @@ uint64_t decoder_seekable_limit(decoder_t *dec);
 // sound card run dry.
 bool decoder_is_growing(const decoder_t *dec);
 
+// False when the current decoder cannot seek at all (a growing Opus file).
+// Callers must not hand a seek to it: op_pcm_seek() would fail and the code
+// after it could mistake the attempted position for the real one.
+bool decoder_seek_supported(const decoder_t *dec);
+
 // How many bytes have been downloaded and how many there will be in total, for
 // a growing file. False for a normal file or once the download has finished.
 //

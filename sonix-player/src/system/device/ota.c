@@ -424,7 +424,7 @@ static ota_result_t do_download(void) {
 	memset(&stream, 0, sizeof(stream));
 	stream.fd = -1;
 	printf("ota: downloading %s\n", release.url);
-	if (!http_stream_open(&stream, release.url, DOWNLOAD_TIMEOUT_SECS)) {
+	if (!http_stream_open(&stream, release.url, &(http_stream_opts_t){ .timeout_secs = DOWNLOAD_TIMEOUT_SECS })) {
 		const char *why = http_last_error();
 		printf("ota: download not started%s%s\n", why ? ": " : "", why ? why : "");
 		fclose(f);

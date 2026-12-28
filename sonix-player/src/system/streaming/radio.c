@@ -2680,7 +2680,7 @@ static bool play_one_connection(const char *url, unsigned mine, char *redirect, 
 	redirect[0] = '\0';
 
 	http_stream_t stream;
-	if (!http_stream_open(&stream, url, 10)) {
+	if (!http_stream_open(&stream, url, &(http_stream_opts_t){ .timeout_secs = 10 })) {
 		return false;
 	}
 

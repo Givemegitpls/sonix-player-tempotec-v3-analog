@@ -2004,3 +2004,163 @@ Android/сеть: `wget` на устройстве без https (`ssl_helper` н
 файлы (языки, шрифт, `libbluetooth`, `bluealsa`, `bluetoothd`, `main.conf`)
 совпали с архивом по sha256, режимы 0755/0644, владелец 1004:1004, `assets_version`
 записан, staging чист, `player.prev` = 0.6.0.
+
+### Апстрим v1.3.4 (2026-12-26)
+
+Merge `v1.3.4` (`04680a1`, 9 декабря) в ветку `upstream-1.3.4`, конфликтов 13 в
+13 файлах; сборка и `check-abi` чисты, `check-exports` регенерирован, образ
+собран и проверен (`1.3.4/<dirty>`, до коммита/тега).
+
+Что пришло: жест pull-to-check (`gui/shell/pulldown.c/h`, `library_check_now`),
+обобщённый `settingsrow_toggle_expandable/expanded`, слайдер стендбая до 720 мин,
+норвежская раскладка, тег `PART`, `MAX_FREEFORM` 64, shuffle на xorshift64.
+
+Как решалось (на будущее):
+- Last.fm в v1.3.4 включён апстримом обратно (`main.c`, `musicsettings.c`,
+  `lastfm_init()`), у нас он остаётся аддоном: три файла (`lastfm.c/h`,
+  `lastfmsettings.c`) удалены (modify/delete), строки в `main.c` и
+  `musicsettings.c` убраны, `FEATURES.md` помечен аддоном.
+- `settingsrow.c`: нельзя брать `--theirs` целиком — у нас в `make_slider`/
+  `make_ticks` правки порта (`theme_inset_slider_knob`, `theme_slider_knob_half`,
+  `built_sliders` + delete-cb). Взял наш HEAD и вручную перенёс три хунка
+  апстрима (overflow visible; generic expand; контейнер `content` в
+  toggle_slider), обернув числа `SC()`.
+- `pulldown.c`: `PULL_START_PX`/`PULL_MAX_PX`/`PULL_DISC_SIZE` в `SC()`,
+  `icons.h` заменён на `icons_select.h`. Новых иконок в v1.3.4 нет —
+  `icons_small.c` перегенерировать не пришлось.
+- Языки: трёхсторонний merge-file (base v1.3.3:R3PII, theirs v1.3.4:R3PII) —
+  один конфликт в `Japanese.ini` (`musicsettings_detect_changes_note`, взят
+  апстрим). Ключей missing 0, duplicates 0, extra 31 — наши V3-строки;
+  `scripts/check_languages.py` OK.
+- Апстрим переименовал `check_languages.py` в `tools/check-languages.py`;
+  git счёл это rename и нашего `scripts/check_languages.py`; наш workflow
+  (`language-check.yml`) оставлен наш, файл `scripts/check_languages.py`
+  восстановлен, оба лежат (содержимое одинаковое).
+- `README.md`, `.github/workflows/language-check.yml`,
+  `sonix-packer/sonix_firmware_packer.sh` — `--ours` (у апстрима своя версия
+  packer'а с `RELEASE_BUILD`/dev-суффиксом; хунк в нём разрешён нашим текстом).
+- `exports.list` перегенерирован внутри docker: + `library_check_now`,
+  `pulldown_active/attach/set_enabled`, `settingsrow_toggle_expandable/expanded`;
+  − `settingsrow_toggle_slider_expanded` (удалён апстримом; аддоны, если звали
+  его, получат undefined на dlopen — проверить при обновлении аддонов).
+- `OS_version` в `system-info.json` = `1.3.4`; `docs/V3-ANALOG.md` — Upstream
+  base v1.3.4.
+
+### Books убран из прошивки, SD card порт из Ribbon-UI (2026-12-26)
+
+**Books.** Плитки «books» в More больше нет; э-бук-подсистема удалена из дерева
+целиком (`src/gui/ebook/`, `src/system/ebook/`), `ebookpage_init`/`ebookreader_init`/
+`ebooksettings_init`/`ebookmarkspage_init` убраны из `gui.c`, `config_ebook_store()`
+и `ebook_config.ini` — из `config.c/h`, `main.c` и `factoryreset.c`. Ключи
+`ebook*` в языках и иконки `icon_ebook_*`/`icon_menu_books` остались (безвредны;
+`audiobookextras.c` пользуется `ebookmarks_*`/`ebookreader_bookmark_saved`).
+`filespage.c` по-прежнему рисует значок для `.epub`.
+
+**SD card (порт из Drane22/Ribbon-UI, GPLv3):**
+- `system/device/fatcheck.c/.h`, `cardtest.c/.h` — взяты из Ribbon-UI как есть
+  (свой чекер lost-кластеров FAT32/exFAT; тест 16 МБ). Хост-тест Ribbon
+  `tests/fatcheck_tests.c` прогнан вручную: gcc + fatcheck.c, хост с dosfstools
+  и exfatprogs, PASS (`FAT32 and exFAT lost-cluster check, guard and repair passed`).
+- `system.c/.h`: `storage_probe_unclean()` (dirty-флаг boot-сектора
+  FAT16/FAT32/exFAT), `storage_card_unclean/fstype/usable`,
+  `storage_check_supported/card` (unmount → count_tree → fatcheck_run → mount),
+  `storage_format_supported/card` (`/bin/mkfs.fat -F 32 -n SONIX`, пути fallback
+  `/bin/mkfs.vfat`, `/sbin/mkdosfs`), `storage_format_active`. Handover из Ribbon
+  не взят. Важно: `storage_probe_unclean(device)` вызывается и в ветке
+  «карта уже смонтирована» (`mount_sd`), иначе на V3 `card_fs` остаётся OTHER и
+  Check/format/состояние не работают — карта там почти всегда смонтирована до
+  старта плеера.
+- `gui/settings/cardpage.c/.h`: Used/Free/File system/State + unclean note, Check
+  card (read → confirm → repair), Speed test, Format card (2 подтверждения,
+  battery >=30% или зарядка — `battery_ok()` локально в cardpage, аналог
+  `systempage`). Экран `cardpage_screen` создаётся в `gui.c` (иначе
+  `lv_screen_load: Check failed`). Строка Settings → System — ключ
+  `system_sd_card` (не `settings_storage`: на экране должно быть «SD card»).
+- Языки BLAZE: 38 ключей `cardpage_*` взяты из Ribbon-UI (у них все 14 языков
+  переведены) и дописаны в конец .ini.
+- `exports.list` перегенерирован: + cardtest_run, fatcheck_run, storage_card_*,
+  storage_check_*, storage_format_*; − config_ebook_store,
+  config_store_move_section.
+- Добавлен host `make host`: на хосте storage layer смотрит на `/mnt/sd_0`, а не
+  на `SONIX_SD_ROOT` (он только для браузера), поэтому страница SD card в
+  симуляторе показывает «No card»; на устройстве — реальная карта.
+- **На устройстве не проверено**: dirty-флаг на 3.10 ядре, mkfs.fat из плеера,
+  fatcheck на живой карте, скролл длинной страницы Storage (там больше строк).
+
+### Прокси-коннектор для аддонов (в рамках API 2, 2026-12-27)
+
+В плеер добавлен общий (не WG-специфичный) SOCKS5-хук для HTTP-слоя:
+`http_proxy_set("socks5://host:port")` / `http_proxy_clear()` / `http_proxy_active()`
+(`src/system/net/http.c`, `socks5.c/h`). Он действует в единственной точке
+исходящих TCP плеера — `connect_to()` в `http.c`: при активном прокси и не
+локальном хосте (loopback/`.local` идут напрямую) соединение идёт SOCKS5
+CONNECT, имя передаётся как ATYP 3 (резолвит прокси, важно для регионов), TLS/SNI
+и редиректы не меняются. Отказ прокси — ошибка `http_proxy_failed`, без падения
+напрямую (fail closed). Настройка runtime-only: аддон ставит при старте туннеля,
+`stop()` вызывает `http_proxy_clear()`. `SONIX_ADDON_API` остаётся 2 —
+структуры не менялись, экспорты аддитивны. Host-тест: `tools/socks5_test.c`
+(gcc + socks5.c, PASS).
+
+### Ключик прокси в статус-баре (2026-12-27)
+
+`topbar.c`: иконка `icon_vpn_status` (key-round SVG `assets/icons/vpn-status.svg`,
+26 px → 17 px в small-наборе) в левой группе сразу после `play_icon`, перед
+library/sonixlink; видна при `http_proxy_active()`, опрашивается в
+`topbar_refresh_radios()` (радио-таймер 2 с, функция уже экспортирована — аддон
+может дёрнуть её сразу после `http_proxy_set/clear`). Иконка добавлена в
+`tools/svg_to_lvgl.py` и перегенерирована только `--small-only` (её политика:
+`icons.c` не трогаем); в tinted_icons входит. Проверено в симуляторе через
+LD_PRELOAD-хук, вызывающий `http_proxy_set`.
+
+### Service registry: yandex/zvuk отрезаны при 10 declared (2026-12-27)
+
+`SERVICE_MAX` был 8 и обслуживал и `declared[]`, и `open_services[]`; actual
+services уже 8 (piped,qobuz,soundcloud,spotify,subsonic,tidal,yandex,zvuk),
+плюс addonstore/gearboy с owns_paths/cache_path -> declared переполнялся на
+yandex/zvuk. Фикс: `SERVICE_MAX 16` (open), `DECLARED_MAX 32` отдельно
+(service.c), и `slot_read` регистрирует declared также при одном `cache_path`
+(без `owns_paths` — чтобы app-аддоны не считались service tracks). Манифесты
+addonstore/gearboy могут оставить owns_paths, но чище убрать owns_paths и
+оставить cache_path.
+
+### Docker-сборка в git worktree и версия (2026-12-27)
+
+В worktree `.git` — файл, указывающий за пределы каталога репозитория. Раньше
+`docker/build.sh` монтировал только рабочее дерево, `git` в контейнере отвечал
+`not a git repository`, Makefile брал `BUILD_VERSION := <base>/unknown`, и
+`make_bundle.py` с версией из `make print-version` отказывал
+`does not carry the version ...`. Теперь `build.sh` монтирует git common dir,
+если он вне дерева (`git rev-parse --git-common-dir`), и версии совпадают.
+
+### API аддонов: 2 основной, 1 принимается с предупреждением (2026-12-27)
+
+`SONIX_ADDON_API` = 2, но `addon.c` принимает манифест с `api: 1` и вызывает
+entry/stop/service с тем номером, что в манифесте. Warning
+`addon_api_old_warning` показывается тостом при каждом открытии API 1 аддона
+(ключ добавлен во все 42 языковых файла трёх деревьев). API 1 и 2 различаются
+только числом: структуры `addon.h`/`addon_service.h` не менялись; аддонам,
+которые звали удалённые экспорты (`settingsrow_toggle_slider_expanded`,
+`config_ebook_store`, `config_store_move_section`), всё равно нужна пересборка.
+
+### Безопасное извлечение карты (2026-12-28)
+
+`storage_eject_card()` (`system.c`) — тот же teardown, что у power-off: остановить
+playback, закрыть БД/аддоны/логи, `sync()`, `umount()` (при EBUSY — remount
+read-only). `card_ejected` держит supervisor и add/insert-события от remount,
+сбрасывается на remove/add uevent. На странице Settings → System → SD card —
+строка «Safely remove card» с подтверждением, работой в отдельном потоке и
+состоянием «Safe to remove»; ключи `cardpage_eject*` и `cardpage_state_ejected`
+добавлены в 14 языков BLAZE. `exports.list` пополнен `storage_card_ejected`,
+`storage_eject_card`, `storage_eject_supported`. Следующий релиз после 0.7.0 —
+**0.8.0** (не 0.7.x); тег `0.8.0` ставится после коммита merge.
+
+### OTA на чистом образе 0.7.0: запятая в system-info (2026-12-28)
+
+Проверено на устройстве: образ `1.3.3/0.7.0` (build `111220260123`) + пакет
+`1.3.4/0.7.0-dirty`. Applier вставлял `"assets_version"` перед `}` без запятой,
+если поля ещё не было — `system-info.json` становился невалидным JSON (образ
+0.7.0 его не содержал, поэтому баг вскрылся только на чистом образе; прошлые
+применения шли по ветке замены значения). Исправлено в `identity_write()`
+(`bundle.c`): trim перед `}`, запятая при необходимости. Повторный тест после
+фикса: JSON валиден, 56 файлов совпадают по sha/размеру/режиму, бинарник
+заменён, staging очищен. Снимок: `/tmp/opencode/device-snapshots/after-ota-fixed/`.

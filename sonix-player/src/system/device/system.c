@@ -24,6 +24,7 @@
 #include "src/gui/nowplaying/cover.h"
 #include "src/gui/settings/screensaver.h"
 #include "src/gui/shell/gui.h"
+#include "src/system/device/fatcheck.h"
 #include "src/system/device/sysinfo.h"
 #include "src/system/bluetooth/bluetooth.h"
 #include "src/system/bluetooth/btlog.h"
@@ -755,6 +756,143 @@ static int mount_settled(const char *mount_point) {
 
 bool storage_sd_writable(void) { return sd_writable; }
 
+bool storage_card_usable(void) { return storage_sd_ready(); }
+
+// The card's filesystem, from its first sector: what it was formatted as and
+// whether it was last unmounted cleanly, read from the dirty flag the FAT and
+// exFAT boot sectors carry. The kernel clears the flag on a clean unmount; a
+// card pulled out or losing power while mounted keeps it set, and the state
+// row reports that. The filesystem kind is what decides whether the built-in
+// check can read the card at all.
+static int card_unclean = -1;
+typedef enum { CARD_FS_OTHER, CARD_FS_FAT16, CARD_FS_FAT32, CARD_FS_EXFAT } card_fs_t;
+static card_fs_t card_fs = CARD_FS_OTHER;
+static uint32_t card_serial;
+
+#define FAT16_STATE 0x25
+#define FAT16_SERIAL 39
+#define FAT32_STATE 0x41
+#define FAT32_SERIAL 67
+#define FAT_STATE_DIRTY 0x01
+#define EXFAT_FLAGS 106
+#define EXFAT_SERIAL 100
+#define EXFAT_FLAG_DIRTY 0x02
+#define FAT_BYTES_PER_SECTOR 11
+#define FAT_RESERVED_SECTORS 14
+#define FAT32_BACKUP_SECTOR 50
+
+static uint32_t le32_at(const unsigned char *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+static unsigned le16_at(const unsigned char *p) { return (unsigned)p[0] | (unsigned)p[1] << 8; }
+
+int storage_card_unclean(void) { return card_unclean; }
+
+static bool fat_lower_flag_at(int fd, off_t offset, bool fat32) {
+	unsigned char sector[512];
+	if (pread(fd, sector, sizeof(sector), offset) != (ssize_t)sizeof(sector)) {
+		return false;
+	}
+	if (sector[510] != 0x55 || sector[511] != 0xAA) {
+		return false;
+	}
+	if (fat32 ? memcmp(sector + 82, "FAT32", 5) != 0 : memcmp(sector + 54, "FAT1", 4) != 0) {
+		return false;
+	}
+	int state = fat32 ? FAT32_STATE : FAT16_STATE;
+	if (!(sector[state] & FAT_STATE_DIRTY)) {
+		return true;
+	}
+	sector[state] &= (unsigned char)~FAT_STATE_DIRTY;
+	return pwrite(fd, sector, sizeof(sector), offset) == (ssize_t)sizeof(sector);
+}
+
+static bool fat_lower_flag(const char *device, bool fat32, const unsigned char *boot) {
+	int fd = open(device, O_RDWR | O_CLOEXEC);
+	if (fd < 0) {
+		fprintf(stderr, "storage: cannot open %s to lower its flag: %s\n", device, strerror(errno));
+		return false;
+	}
+	bool ok = fat_lower_flag_at(fd, 0, fat32);
+	if (ok && fat32) {
+		unsigned sector_bytes = le16_at(boot + FAT_BYTES_PER_SECTOR);
+		unsigned spare = le16_at(boot + FAT32_BACKUP_SECTOR);
+		bool sane_size = sector_bytes == 512 || sector_bytes == 1024 || sector_bytes == 2048 || sector_bytes == 4096;
+		if (sane_size && spare > 0 && spare < le16_at(boot + FAT_RESERVED_SECTORS)) {
+			fat_lower_flag_at(fd, (off_t)spare * (off_t)sector_bytes, true);
+		}
+	}
+	if (ok && fsync(fd) != 0) {
+		ok = false;
+	}
+	close(fd);
+	return ok;
+}
+
+// Reads the first sector of the card to learn its filesystem and whether it
+// was left dirty. Called whenever the card is found unmounted; also called for
+// a card that was already mounted before this player started, where a boot
+// sector read is the only way to answer both.
+void storage_probe_unclean(const char *device) {
+	card_unclean = -1;
+	card_fs = CARD_FS_OTHER;
+	card_serial = 0;
+	if (!device || !device[0]) {
+		return;
+	}
+	int fd = open(device, O_RDONLY | O_CLOEXEC);
+	if (fd < 0) {
+		return;
+	}
+	unsigned char boot[512];
+	ssize_t got = read(fd, boot, sizeof(boot));
+	close(fd);
+	if (got != (ssize_t)sizeof(boot) || boot[510] != 0x55 || boot[511] != 0xAA) {
+		return;
+	}
+	if (memcmp(boot + 3, "EXFAT   ", 8) == 0) {
+		card_fs = CARD_FS_EXFAT;
+		card_serial = le32_at(boot + EXFAT_SERIAL);
+		card_unclean = (boot[EXFAT_FLAGS] & EXFAT_FLAG_DIRTY) ? 1 : 0;
+	} else if (memcmp(boot + 82, "FAT32", 5) == 0) {
+		card_fs = CARD_FS_FAT32;
+		card_serial = le32_at(boot + FAT32_SERIAL);
+		card_unclean = (boot[FAT32_STATE] & FAT_STATE_DIRTY) ? 1 : 0;
+	} else if (memcmp(boot + 54, "FAT1", 4) == 0) {
+		card_fs = CARD_FS_FAT16;
+		card_serial = le32_at(boot + FAT16_SERIAL);
+		card_unclean = (boot[FAT16_STATE] & FAT_STATE_DIRTY) ? 1 : 0;
+	}
+	if (card_unclean == 1) {
+		printf("storage: %s was not unmounted cleanly the last time\n", device);
+	}
+}
+
+// The filesystem the kernel mounted the card as, from /proc/mounts ("vfat",
+// "exfat", "fuseblk"...).
+bool storage_card_fstype(char *out, size_t out_size) {
+	if (!out || out_size == 0) {
+		return false;
+	}
+	out[0] = '\0';
+	char wanted[PATH_MAX];
+	if (!sd_root[0] || !realpath(sd_root, wanted)) {
+		return false;
+	}
+	FILE *f = fopen("/proc/mounts", "r");
+	if (!f) {
+		return false;
+	}
+	char device[256], point[PATH_MAX], type[64];
+	bool found = false;
+	while (fscanf(f, "%255s %4095s %63s %*[^\n]", device, point, type) == 3) {
+		if (strcmp(point, wanted) == 0) {
+			snprintf(out, out_size, "%s", type);
+			found = true;
+		}
+	}
+	fclose(f);
+	return found;
+}
+
 // The card is mounted before this thread starts, and this file is what keeps
 // that true: see card_databases_attach()/detach() and the supervisor below.
 static bool card_attached = true; // the card is mounted before this thread starts
@@ -794,6 +932,7 @@ static int mount_sd(storage_config_t *storage_cfg, const system_runtime_t *runti
 		}
 		if (sd_device_used[0]) {
 			printf("storage: the card device is %s\n", sd_device_used);
+			storage_probe_unclean(sd_device_used);
 		}
 		return mount_settled(mount_point);
 	}
@@ -810,6 +949,7 @@ static int mount_sd(storage_config_t *storage_cfg, const system_runtime_t *runti
 
 	mkdir(mount_point, 0755); // in case the mount point doesn't exist
 
+	storage_probe_unclean(device);
 	printf("storage: mounting %s on %s\n", device, mount_point);
 
 	// mount(2) first: no other process involved, no protocol to get wrong, and
@@ -1035,6 +1175,9 @@ static pthread_mutex_t card_lock = PTHREAD_MUTEX_INITIALIZER;
 static storage_config_t *g_storage_cfg;
 static system_runtime_t *g_runtime;
 static bool card_released; // under card_lock: set for the power-off, never cleared
+static bool card_ejected;  // under card_lock: safely removed, not to be remounted until reinserted
+
+bool storage_card_ejected(void) { return card_ejected; }
 
 void storage_recheck_card(void) {
 	if (!g_storage_cfg || !g_storage_cfg->manage_mount || getenv("SONIX_NO_MOUNT")) {
@@ -1050,7 +1193,7 @@ void storage_recheck_card(void) {
 
 	bool alive = sd_root[0] && is_mounted(sd_root) && mount_is_alive(sd_root);
 
-	if (card_released || (alive && card_attached)) {
+	if (card_released || card_ejected || (alive && card_attached)) {
 		pthread_mutex_unlock(&card_lock); // nothing to do, the common case
 		return;
 	}
@@ -1184,8 +1327,7 @@ static void log_open_on_card(void) {
 	closedir(proc);
 }
 
-void storage_release_for_shutdown(void) {
-	if (!g_storage_cfg || !g_storage_cfg->manage_mount) {
+void storage_release_for_shutdown(void) {	if (!g_storage_cfg || !g_storage_cfg->manage_mount) {
 		return;
 	}
 
@@ -1226,6 +1368,311 @@ void storage_release_for_shutdown(void) {
 	}
 
 	pthread_mutex_unlock(&card_lock);
+}
+
+// Safe removal from the card page: the same teardown as a power-off, but the
+// card stays off until it is physically removed and inserted again. The
+// supervisor and the insert uevent must not put it back while it is still in
+// the slot.
+bool storage_eject_supported(void) {
+	return g_storage_cfg && g_storage_cfg->manage_mount && !getenv("SONIX_NO_MOUNT");
+}
+
+storage_eject_result_t storage_eject_card(void) {
+	if (!storage_eject_supported()) {
+		return STORAGE_EJECT_UNSUPPORTED;
+	}
+
+	pthread_mutex_lock(&card_lock);
+	if (card_released || usb_storage_active() || !card_attached || !sd_root[0] || !is_mounted(sd_root) ||
+		!mount_is_alive(sd_root)) {
+		pthread_mutex_unlock(&card_lock);
+		return STORAGE_EJECT_NO_CARD;
+	}
+
+	printf("storage: safely removing the card from %s\n", sd_root);
+	card_databases_detach();
+	sync();
+
+	if (umount(sd_root) == 0) {
+		card_ejected = true;
+		pthread_mutex_unlock(&card_lock);
+		return STORAGE_EJECT_OK;
+	}
+	int busy = errno;
+	if (mount(NULL, sd_root, NULL, MS_REMOUNT | MS_RDONLY, NULL) == 0) {
+		printf("storage: card busy (%s), remounted read-only for safe removal\n", strerror(busy));
+		card_ejected = true;
+		pthread_mutex_unlock(&card_lock);
+		return STORAGE_EJECT_OK;
+	}
+	int err = errno;
+	card_databases_attach(sd_root);
+	log_open_on_card();
+	fprintf(stderr, "storage: card could not be safely removed: unmount %s, read-only %s\n", strerror(busy),
+			strerror(err));
+	fflush(stderr);
+	sync();
+	pthread_mutex_unlock(&card_lock);
+	return busy == EBUSY ? STORAGE_EJECT_BUSY : STORAGE_EJECT_FAILED;
+}
+
+// ---------------------------------------------------------------------------
+// Checking and formatting the card
+//
+// The check is the player's own (system/device/fatcheck.c): it reads the card
+// with the mount taken off, frees clusters no file owns (FAT32 and exFAT) and
+// leaves anything else to a computer. The format is the stock firmware's
+// mkfs.fat, if it is on the device: the card is unmounted, made FAT32 and
+// mounted again. Both hold the card lock for their whole run, so the
+// supervisor and a hotplug event cannot mount under them.
+// ---------------------------------------------------------------------------
+
+static volatile bool format_active;
+
+bool storage_format_active(void) { return format_active; }
+
+static const char *const MKFS_PATHS[] = {
+	"/bin/mkfs.fat",
+	"/bin/mkfs.vfat",
+	"/sbin/mkdosfs",
+	"/usr/sbin/mkdosfs",
+	NULL,
+};
+
+static const char *mkfs_program(void) {
+	for (int i = 0; MKFS_PATHS[i]; i++) {
+		if (access(MKFS_PATHS[i], X_OK) == 0) {
+			return MKFS_PATHS[i];
+		}
+	}
+	return NULL;
+}
+
+bool storage_format_supported(void) {
+	return g_storage_cfg && g_storage_cfg->manage_mount && !getenv("SONIX_NO_MOUNT") && !getenv("SONIX_NO_SYSSERVER") &&
+		   mkfs_program() != NULL;
+}
+
+#define FORMAT_LABEL "SONIX"
+
+static int run_mkfs(const char *program, const char *device) {
+	pid_t pid = fork();
+	if (pid < 0) {
+		fprintf(stderr, "storage: cannot start mkfs.fat: %s\n", strerror(errno));
+		return -1;
+	}
+	if (pid == 0) {
+		logging_child_stdio();
+		execl(program, "mkfs.fat", "-F", "32", "-n", FORMAT_LABEL, device, (char *)NULL);
+		_exit(127);
+	}
+	int status = 0;
+	while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+	}
+	if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+		return 0;
+	}
+	fprintf(stderr, "storage: mkfs.fat on %s failed (status 0x%x)\n", device, status);
+	return -1;
+}
+
+storage_format_result_t storage_format_card(void) {
+	if (!storage_format_supported()) {
+		return STORAGE_FORMAT_UNSUPPORTED;
+	}
+	pthread_mutex_lock(&card_lock);
+	format_active = true;
+	if (card_released || usb_storage_active() || !card_attached || !sd_root[0] || !is_mounted(sd_root) ||
+		!mount_is_alive(sd_root) || !sd_device_used[0]) {
+		format_active = false;
+		pthread_mutex_unlock(&card_lock);
+		return STORAGE_FORMAT_NO_CARD;
+	}
+	char device[sizeof(sd_device_used)];
+	snprintf(device, sizeof(device), "%s", sd_device_used);
+	const char *program = mkfs_program();
+	printf("storage: formatting %s (mounted on %s) with %s\n", device, sd_root, program);
+
+	card_databases_detach();
+	sync();
+
+	if (umount(sd_root) != 0) {
+		int busy = errno;
+		card_databases_attach(sd_root);
+		fprintf(stderr, "storage: the card is in use (%s); not formatted\n", strerror(busy));
+		log_open_on_card();
+		format_active = false;
+		pthread_mutex_unlock(&card_lock);
+		return STORAGE_FORMAT_BUSY;
+	}
+
+	int made = run_mkfs(program, device);
+	sync();
+
+	bool mounted = false;
+	for (int attempt = 0; attempt < 10 && !mounted; attempt++) {
+		if (attempt) {
+			usleep(300 * 1000);
+		}
+		mounted = mount_sd(g_storage_cfg, g_runtime) == 0 && is_mounted(sd_root) && mount_is_alive(sd_root);
+	}
+	if (mounted) {
+		card_databases_attach(sd_root);
+	}
+	format_active = false;
+	pthread_mutex_unlock(&card_lock);
+
+	if (made != 0) {
+		return STORAGE_FORMAT_FAILED;
+	}
+	if (!mounted) {
+		fprintf(stderr, "storage: %s was formatted but would not mount again\n", device);
+		return STORAGE_FORMAT_NOT_MOUNTED;
+	}
+	printf("storage: %s formatted as FAT32 and mounted on %s\n", device, sd_root);
+	return STORAGE_FORMAT_OK;
+}
+
+bool storage_check_supported(void) {
+	return g_storage_cfg && g_storage_cfg->manage_mount && !getenv("SONIX_NO_MOUNT") &&
+		   (card_fs == CARD_FS_FAT32 || card_fs == CARD_FS_EXFAT);
+}
+
+static bool count_tree(char *path, size_t path_size, int depth, long *files, long *folders) {
+	if (depth > 64) {
+		return false;
+	}
+	DIR *d = opendir(path);
+	if (!d) {
+		return false;
+	}
+	size_t len = strlen(path);
+	bool ok = true;
+	struct dirent *entry;
+	while (ok && (entry = readdir(d)) != NULL) {
+		if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
+			continue;
+		}
+		if ((size_t)snprintf(path + len, path_size - len, "/%s", entry->d_name) >= path_size - len) {
+			ok = false;
+			break;
+		}
+		bool is_dir = entry->d_type == DT_DIR;
+		if (entry->d_type == DT_UNKNOWN) {
+			struct stat st;
+			if (lstat(path, &st) != 0) {
+				ok = false;
+				break;
+			}
+			is_dir = S_ISDIR(st.st_mode);
+		}
+		if (is_dir) {
+			(*folders)++;
+			ok = count_tree(path, path_size, depth + 1, files, folders);
+		} else {
+			(*files)++;
+		}
+	}
+	path[len] = '\0';
+	closedir(d);
+	return ok;
+}
+
+storage_check_result_t storage_check_card(bool repair, uint64_t *lost_bytes) {
+	if (lost_bytes) {
+		*lost_bytes = 0;
+	}
+	if (!storage_check_supported()) {
+		return STORAGE_CHECK_UNSUPPORTED;
+	}
+	pthread_mutex_lock(&card_lock);
+	format_active = true;
+	if (card_released || usb_storage_active() || !card_attached || !sd_root[0] || !is_mounted(sd_root) ||
+		!mount_is_alive(sd_root) || !sd_device_used[0]) {
+		format_active = false;
+		pthread_mutex_unlock(&card_lock);
+		return STORAGE_CHECK_NO_CARD;
+	}
+	char device[sizeof(sd_device_used)];
+	snprintf(device, sizeof(device), "%s", sd_device_used);
+	printf("storage: checking %s (mounted on %s)%s\n", device, sd_root, repair ? ", freeing lost clusters" : "");
+
+	card_databases_detach();
+	sync();
+
+	long files = 0, folders = 0;
+	char path[PATH_MAX];
+	snprintf(path, sizeof(path), "%s", sd_root);
+	bool counted = count_tree(path, sizeof(path), 0, &files, &folders);
+
+	if (umount(sd_root) != 0) {
+		int busy = errno;
+		card_databases_attach(sd_root);
+		fprintf(stderr, "storage: the card is in use (%s); not checked\n", strerror(busy));
+		log_open_on_card();
+		format_active = false;
+		pthread_mutex_unlock(&card_lock);
+		return STORAGE_CHECK_BUSY;
+	}
+
+	fatcheck_result_t found;
+	memset(&found, 0, sizeof(found));
+	found.status = FATCHECK_IO;
+	bool ran = fatcheck_run(device, repair && counted, counted ? files : -1, counted ? folders : -1, &found);
+
+	bool whole = ran && (found.status == FATCHECK_CLEAN || (found.status == FATCHECK_LOST && found.repaired));
+	if (whole && card_unclean == 1 && card_fs == CARD_FS_FAT32) {
+		unsigned char boot[512];
+		int fd = open(device, O_RDONLY | O_CLOEXEC);
+		bool got = fd >= 0 && read(fd, boot, sizeof(boot)) == (ssize_t)sizeof(boot);
+		if (fd >= 0) {
+			close(fd);
+		}
+		if (got) {
+			fat_lower_flag(device, true, boot);
+		}
+	}
+	sync();
+
+	bool mounted = false;
+	for (int attempt = 0; attempt < 10 && !mounted; attempt++) {
+		if (attempt) {
+			usleep(300 * 1000);
+		}
+		mounted = mount_sd(g_storage_cfg, g_runtime) == 0 && is_mounted(sd_root) && mount_is_alive(sd_root);
+	}
+	if (mounted) {
+		card_databases_attach(sd_root);
+	}
+	format_active = false;
+	pthread_mutex_unlock(&card_lock);
+
+	printf("storage: check of %s: %u files in %u folders (the card showed %ld in %ld), %u lost clusters (%llu bytes)%s%s%s\n",
+		   device, (unsigned)found.files, (unsigned)found.folders, counted ? files : -1L, counted ? folders : -1L,
+		   (unsigned)found.lost_clusters, (unsigned long long)found.lost_bytes, found.repaired ? ", freed" : "",
+		   found.problem[0] ? " -- " : "", found.problem);
+	if (lost_bytes) {
+		*lost_bytes = found.lost_bytes;
+	}
+	if (!mounted) {
+		fprintf(stderr, "storage: %s was checked but would not mount again\n", device);
+		return STORAGE_CHECK_NOT_MOUNTED;
+	}
+	switch (found.status) {
+	case FATCHECK_CLEAN:
+		return STORAGE_CHECK_CLEAN;
+	case FATCHECK_LOST:
+		return found.repaired ? STORAGE_CHECK_REPAIRED : STORAGE_CHECK_LOST;
+	case FATCHECK_DAMAGED:
+		return STORAGE_CHECK_DAMAGED;
+	case FATCHECK_UNSUPPORTED:
+		return STORAGE_CHECK_UNSUPPORTED;
+	case FATCHECK_MISMATCH:
+		return STORAGE_CHECK_DAMAGED;
+	default:
+		return STORAGE_CHECK_FAILED;
+	}
 }
 
 static void *card_supervisor_thread(void *arg) {
@@ -1275,6 +1722,9 @@ void *sd_hotplug_thread(void *arg) {
 					pthread_mutex_unlock(&card_lock);
 					continue;
 				}
+				// A card put back after a safe removal is a new insertion and
+				// is mounted normally.
+				card_ejected = false;
 
 				// The uevent arrives before mdev has finished making the
 				// partition node, and a card produces two of these (the disk,
@@ -1302,6 +1752,7 @@ void *sd_hotplug_thread(void *arg) {
 			if (strstr(buf, "remove@")) {
 				printf("SD Card Removed\n");
 				pthread_mutex_lock(&card_lock);
+				card_ejected = false;
 				bool was_attached = card_attached;
 				card_databases_detach();
 				unmount_sd(storage_cfg);

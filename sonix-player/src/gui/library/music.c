@@ -13,6 +13,7 @@
 #include "src/gui/shell/gridpage.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons_select.h"
+#include "src/gui/shell/pulldown.h"
 #include "src/gui/library/medialist.h"
 #include "src/gui/settings/musicsettings.h"
 #include "src/gui/library/playlistpage.h"
@@ -380,6 +381,14 @@ static lv_obj_t *corner_button(gui_config_t *cfg, int slot, const lv_image_dsc_t
 	return button;
 }
 
+// The pull for new music starts only on the top half of the tiles: the bottom
+// edge belongs to the album carousel.
+static bool pull_can_start(void *user, const lv_point_t *at) {
+	lv_area_t area;
+	lv_obj_get_coords(user, &area);
+	return at->y < area.y1 + lv_area_get_height(&area) / 2;
+}
+
 void music_init(gui_config_t *cfg) {
 	// Built empty and filled from the saved order. With more tiles than the
 	// three rows other sections have, the page scrolls to the rest.
@@ -392,6 +401,10 @@ void music_init(gui_config_t *cfg) {
 	// The pull from the bottom edge that opens the album carousel. It goes on
 	// the grid because that is where a tile's press stops bubbling.
 	coverflow_attach_edge(grid, cfg);
+
+	// And the pull down from the top that looks for new music on the card.
+	pulldown_attach(grid, cfg, "music_pull_to_check", "music_release_to_check", libraryscan_check_now, pull_can_start, grid);
+	pulldown_set_enabled(music_pull_to_check());
 
 	// Two buttons in the corner, so the heading has to be told to clear them.
 	settingsrow_title_corner_slots(settingsrow_title(music_screen, cfg, "music"), cfg, 2);
@@ -417,4 +430,12 @@ void music_init(gui_config_t *cfg) {
 	lv_obj_set_floating(more_hint, true);
 	lv_obj_set_hidden(more_hint, true);
 	lv_obj_add_event_cb(music_screen, screen_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
+}
+
+bool music_pull_to_check(void) { return config_get_bool("music", "pull_to_check", true); }
+
+void music_set_pull_to_check(bool on) {
+	config_set_bool("music", "pull_to_check", on);
+	config_save();
+	pulldown_set_enabled(on);
 }

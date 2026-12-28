@@ -53,6 +53,27 @@ docker build -t "$IMAGE" "$HERE"
 # Makefile's variable is what it looks for, and the directory is mounted into
 # the container because it lives outside the tree.
 RUN_EXTRA=()
+
+# A git worktree keeps its metadata outside the tree (`.git` is a file naming
+# the real git dir), and only the tree is mounted into the container -- so git
+# inside the container answers "not a git repository" and the Makefile names
+# the build "<base>/unknown". Mount the common git dir when it lives outside
+# the tree; a normal clone keeps it inside and is already covered.
+if command -v git >/dev/null 2>&1; then
+	GIT_COMMON="$(git -C "$REPO" rev-parse --git-common-dir 2>/dev/null || true)"
+	if [ -n "$GIT_COMMON" ]; then
+		case "$GIT_COMMON" in
+		/*) ;;
+		*) GIT_COMMON="$REPO/$GIT_COMMON" ;;
+		esac
+		GIT_COMMON="$(cd "$GIT_COMMON" 2>/dev/null && pwd -P || true)"
+		case "$GIT_COMMON" in
+		"" | "$REPO" | "$REPO"/*) ;;
+		*) RUN_EXTRA+=(-v "$GIT_COMMON:$GIT_COMMON") ;;
+		esac
+	fi
+fi
+
 TOOLCHAIN="$PLAYER_DIR/rockbox-toolchain"
 if [ -n "${ROCKBOX_TOOLCHAIN_DIR:-}" ]; then
 	[ -x "$ROCKBOX_TOOLCHAIN_DIR/bin/mipsel-rockbox-linux-gnu-gcc" ] || {

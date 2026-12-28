@@ -436,7 +436,7 @@ static bool download_index(job_t *job) {
 	}
 
 	http_stream_t stream;
-	if (!http_stream_open(&stream, INDEX_URL, 35)) {
+	if (!http_stream_open(&stream, INDEX_URL, &(http_stream_opts_t){ .timeout_secs = 35 })) {
 		const char *error = http_last_error();
 		snprintf(job->error, sizeof(job->error), "%s", error && error[0] ? error : tr("peq_autoeq_error_index_download"));
 		return false;

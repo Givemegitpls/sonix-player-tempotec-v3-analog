@@ -6891,17 +6891,10 @@ void library_set_detect_changes(bool on) {
 
 void library_set_update_listener(library_update_listener_t listener) { update_listener = listener; }
 
-bool library_card_returned(const char *root) {
-	if (!library_is_open() || scan_running) {
-		return false;
-	}
-	// A card filed under other settings -- changed while it was out, or a
-	// run stopped halfway -- is filed again: on its own, or after Detect
-	// changes.
-	bool unfiled = !organized_as_set();
-	if (!library_detect_changes()) {
-		return unfiled && library_organize_check();
-	}
+// The Detect changes run itself, for library_card_returned() and
+// library_check_now(): the caller has already checked that the index is open
+// and nothing is scanning.
+static bool detect_changes_start(const char *root, bool unfiled) {
 	if (library_track_count() == 0) {
 		printf("library: detect changes: nothing indexed yet, a scan builds the library\n");
 		return false;
@@ -6926,6 +6919,27 @@ bool library_card_returned(const char *root) {
 		return false;
 	}
 	return true;
+}
+
+bool library_card_returned(const char *root) {
+	if (!library_is_open() || scan_running) {
+		return false;
+	}
+	// A card filed under other settings -- changed while it was out, or a
+	// run stopped halfway -- is filed again: on its own, or after Detect
+	// changes.
+	bool unfiled = !organized_as_set();
+	if (!library_detect_changes()) {
+		return unfiled && library_organize_check();
+	}
+	return detect_changes_start(root, unfiled);
+}
+
+bool library_check_now(const char *root) {
+	if (!library_is_open() || scan_running) {
+		return false;
+	}
+	return detect_changes_start(root, !organized_as_set());
 }
 
 bool library_log_database(void) { return config_get_bool("library", "log_database", false); }

@@ -661,16 +661,47 @@ onto one "current output".
 Verified on the device (2026-10-13): each slider takes effect on its own
 output, and moving one no longer moves another.
 
-## Upstream base: v1.3.3
+## SD card maintenance, ported from Ribbon-UI
+
+*Settings → System → SD card* (`src/gui/settings/cardpage.c`) shows used/free
+space, the mounted filesystem and whether the card was unmounted cleanly — the
+dirty flag in the boot sector of a FAT16/FAT32/exFAT card, read at mount
+(`storage_probe_unclean()` in `system.c`). Three actions:
+
+- **Check card** (`src/system/device/fatcheck.c`, from
+  [Drane22/Ribbon-UI](https://github.com/Drane22/Ribbon-UI), GPL-3.0): unmounts
+  the card, reads the FAT32/exFAT tree with its own one-bit-per-cluster
+  bookkeeping, frees clusters no file owns when that is the only fault, and
+  remounts. Anything else wrong is reported and left alone; nothing is freed
+  unless the tree it read agrees with the count the mounted filesystem gave.
+  Plain FAT16 is not read. It needs the card lock and stops playback while it
+  runs (`storage_check_card()`).
+- **Speed test** (`cardtest.c`): 16 MB write + fsync + read + compare + delete on
+  the card.
+- **Format card**: `mkfs.fat -F 32 -n SONIX` on the unmounted card, then a
+  remount — the stock `/bin/mkfs.fat` (no exFAT formatting). Needs 30 % battery
+  or the charger and two confirmations.
+
+Not verified on the device yet: the dirty flag clearing on a clean unmount under
+TempeTec's 3.10 kernel, and mkfs.fat's behaviour from the player (see
+`.opencode/NOTES.md`).
+
+## Upstream base: v1.3.4
 
 The player's source is a fork of [Tartarus6/sonix-player](https://github.com/Tartarus6/sonix-player)
 (the repository moved there from `Jepl4r/sonix-player`): the tree carries that
 project's history, so an update is a merge of its release tag, not a
-patch-by-patch port. The base this image was built on is **v1.3.3** (`c54f8e4`,
-26 November 2026); tag `1.3.0` (`a488e25`, 16 October) is merged before it, so
-the ancestry runs through both. The recipe for taking the next one -- the merge,
-the interface scaling, the icons, the language files -- is in
-[UPDATING.md](UPDATING.md).
+patch-by-patch port. The base this image was built on is **v1.3.4** (`04680a1`,
+9 December 2026); tag `1.3.0` (`a488e25`, 16 October) and `v1.3.3` (`c54f8e4`,
+26 November) are merged before it, so the ancestry runs through all three. The
+recipe for taking the next one -- the merge, the interface scaling, the icons,
+the language files -- is in [UPDATING.md](UPDATING.md).
+
+v1.3.4 brings the pull-to-check gesture (`gui/shell/pulldown.c`), the generic
+expandable toggle card, the standby slider up to 720 minutes, the Norwegian
+keyboard layout, `PART` tags, a wider freeform tag and the Xorshift64 shuffle.
+Its Last.fm work (QR sign-in, token auth) is **not** carried: Last.fm stays an
+addon, as in v1.3.3.
 
 What is deliberately **not** taken from upstream, because this board has no path
 for it:

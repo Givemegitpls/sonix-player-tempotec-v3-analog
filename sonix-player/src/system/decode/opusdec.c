@@ -21,8 +21,24 @@ struct opusdec {
 	OggOpusFile *of;
 	int channels;
 	bool force_stereo; // more than two channels: take the stereo downmix
+	bool streaming;    // opened over a growfile: non-seekable, duration from tags
 	uint64_t frames;
 };
+
+// opusfile over a growfile. Its seek callback is NULL on purpose: opusfile
+// decides seekability once at open, and scanning a seekable growing file to
+// find its last page would block until the download finished. As a
+// non-seekable stream it plays forward, waiting for each next piece in
+// growfile_read() until the download ends.
+static int grow_opus_read(void *stream, unsigned char *ptr, int nbytes) {
+	if (nbytes <= 0) {
+		return 0;
+	}
+	size_t got = growfile_read((growfile_t *)stream, ptr, (size_t)nbytes);
+	return got > (size_t)INT_MAX ? INT_MAX : (int)got;
+}
+
+static const OpusFileCallbacks GROW_CALLBACKS = {grow_opus_read, NULL, NULL, NULL};
 
 // opusfile has two reads: op_read() gives the channels the file really has, and
 // op_read_stereo() always gives two, mixing as needed. Above two channels the
@@ -340,11 +356,45 @@ static OggOpusFile *slim_open(const char *filepath, int *err) {
 	return of;
 }
 
-opusdec_t *opusdec_open(const char *filepath) {
+// A growing Ogg Opus file has no final granule yet, so opusfile cannot tell
+// the duration. The downloader writes it in the sidecar tags beside the file
+// (`duration=<seconds>`), which is also enough for the progress bar and the
+// audio thread's headroom estimate while the file is incomplete.
+static uint64_t growing_duration_frames(const char *filepath) {
+	char path[600];
+	if (!filepath || (size_t)snprintf(path, sizeof(path), "%.560s.tags", filepath) >= sizeof(path)) {
+		return 0;
+	}
+	FILE *f = fopen(path, "r");
+	if (!f) {
+		return 0;
+	}
+	long secs = 0;
+	char line[160];
+	while (fgets(line, sizeof(line), f)) {
+		if (strncmp(line, "duration=", 9) == 0) {
+			secs = strtol(line + 9, NULL, 10);
+			break;
+		}
+	}
+	fclose(f);
+	if (secs <= 0) {
+		return 0;
+	}
+	return (uint64_t)secs * 48000ULL;
+}
+
+opusdec_t *opusdec_open(const char *filepath, growfile_t *growing) {
 	int err = 0;
-	OggOpusFile *of = slim_open(filepath, &err);
-	if (!of) {
-		of = op_open_file(filepath, &err);
+	OggOpusFile *of = NULL;
+	const bool streaming = growing != NULL;
+	if (streaming) {
+		of = op_open_callbacks(growing, &GROW_CALLBACKS, NULL, 0, &err);
+	} else {
+		of = slim_open(filepath, &err);
+		if (!of) {
+			of = op_open_file(filepath, &err);
+		}
 	}
 	if (!of) {
 		fprintf(stderr, "opus: %s does not open (error %d)\n", filepath, err);
@@ -366,14 +416,21 @@ opusdec_t *opusdec_open(const char *filepath) {
 	o->of = of;
 	o->force_stereo = (ch > 2);
 	o->channels = o->force_stereo ? 2 : ch;
+	o->streaming = streaming;
 
-	// op_pcm_total() is -1 on a non-seekable stream (a pipe): there the duration
-	// simply is not known, and zero is how the rest of the player says so.
-	ogg_int64_t total = op_pcm_total(of, -1);
-	o->frames = total > 0 ? (uint64_t)total : 0;
+	// op_pcm_total() is -1 on a non-seekable stream (a pipe or growfile):
+	// there the duration is not in the file yet, so the sidecar supplies it.
+	// A zero duration is how the rest of the player says "unknown".
+	ogg_int64_t total = streaming ? -1 : op_pcm_total(of, -1);
+	if (streaming) {
+		o->frames = growing_duration_frames(filepath);
+	} else {
+		o->frames = total > 0 ? (uint64_t)total : 0;
+	}
 
-	printf("opus: %s -- 48000 Hz, %d ch%s, %llu frame\n", filepath, o->channels,
-		   o->force_stereo ? " (downmixed from multichannel)" : "", (unsigned long long)o->frames);
+	printf("opus: %s -- 48000 Hz, %d ch%s, %llu frame%s\n", filepath, o->channels,
+		   o->force_stereo ? " (downmixed from multichannel)" : "", (unsigned long long)o->frames,
+		   streaming ? " (streaming)" : "");
 	return o;
 }
 
@@ -388,6 +445,8 @@ void opusdec_close(opusdec_t *o) {
 }
 
 int opusdec_channels(const opusdec_t *o) { return o ? o->channels : 0; }
+
+bool opusdec_seekable(const opusdec_t *o) { return o && !o->streaming; }
 
 // Not read from a field: Opus decodes at 48 kHz and nothing else.
 int opusdec_sample_rate(const opusdec_t *o) { return o ? 48000 : 0; }
@@ -442,7 +501,7 @@ uint64_t opusdec_read_s16(opusdec_t *o, uint64_t frames, short *out) {
 }
 
 bool opusdec_seek(opusdec_t *o, uint64_t frame) {
-	if (!o) {
+	if (!o || !opusdec_seekable(o)) {
 		return false;
 	}
 	return op_pcm_seek(o->of, (ogg_int64_t)frame) == 0;

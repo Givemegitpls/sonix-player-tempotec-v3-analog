@@ -38,7 +38,7 @@
 // safe from any thread; the account hooks are called on the UI thread and their
 // `done` arrives on the service's worker, which bounces it with gui_post().
 
-#define SERVICE_MAX 8
+#define SERVICE_MAX 16
 #define SERVICE_PREFIX_MAX 4
 
 // The card: every path in a manifest is relative to it. Called at start-up and

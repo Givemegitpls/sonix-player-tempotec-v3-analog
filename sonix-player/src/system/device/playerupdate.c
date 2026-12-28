@@ -766,7 +766,7 @@ static bool package_download(const char *url, const char *dest, char *why, size_
 	http_stream_t st;
 	memset(&st, 0, sizeof(st));
 	st.fd = -1;
-	if (!http_stream_open(&st, url, 30)) {
+	if (!http_stream_open(&st, url, &(http_stream_opts_t){ .timeout_secs = 30 })) {
 		const char *err = http_last_error();
 		snprintf(why, why_n, "download did not start: %s", err && err[0] ? err : "no reason");
 		fclose(f);
@@ -942,7 +942,7 @@ playerupdate_result_t playerupdate_remote_install(const playerupdate_remote_t *r
 	http_stream_t st;
 	memset(&st, 0, sizeof(st));
 	st.fd = -1;
-	if (!http_stream_open(&st, remote->url, 30)) {
+	if (!http_stream_open(&st, remote->url, &(http_stream_opts_t){ .timeout_secs = 30 })) {
 		const char *err = http_last_error();
 		snprintf(why, why_n, "download did not start: %s", err && err[0] ? err : "no reason");
 		fclose(f);

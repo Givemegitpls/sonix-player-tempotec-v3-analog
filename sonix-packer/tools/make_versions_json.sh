@@ -125,7 +125,6 @@ else
 		break
 	done
 	[ "$found" = 1 ] || { echo "make_versions_json: $tag's payload is not for v3_analog" >&2; exit 1; }
-	[ "$found" = 1 ] || { echo "make_versions_json: $tag's payload is not for v3_analog" >&2; exit 1; }
 fi
 
 jq -s '{format: 1, versions: .}' "$ENTRIES" >"$SITE/versions.json"

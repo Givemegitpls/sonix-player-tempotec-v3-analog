@@ -663,7 +663,7 @@ static void *fetch_thread(void *arg) {
 
 	set_fetching(true);
 
-	if (!http_stream_open(&stream, job->url, FETCH_TIMEOUT_SECS)) {
+	if (!http_stream_open(&stream, job->url, &(http_stream_opts_t){ .timeout_secs = FETCH_TIMEOUT_SECS })) {
 		const char *why = http_last_error();
 		fprintf(stderr, "dlna: %s does not open%s%s\n", job->url, why && why[0] ? ": " : "", why && why[0] ? why : "");
 		set_error(why && why[0] ? why : tr("dlna_download_failed"));

@@ -18,8 +18,10 @@
 #include "src/gui/shell/icons_select.h"
 #include "src/gui/settings/musicsettings.h"
 #include "src/gui/nowplaying/player.h"
+#include "src/gui/library/libraryscan.h"
 #include "src/gui/library/playlistpage.h"
 #include "src/gui/shell/popover.h"
+#include "src/gui/shell/pulldown.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/nowplaying/trackmenu.h"
 #include "src/system/core/config.h"
@@ -1439,7 +1441,7 @@ static row_t *row_of_button(panel_t *p, lv_obj_t *button) {
 }
 
 static void row_long_pressed_cb(lv_event_t *e) {
-	if (player_sheet_drag_active() || switcher_back_drag_active()) {
+	if (player_sheet_drag_active() || switcher_back_drag_active() || pulldown_active()) {
 		return;
 	}
 	panel_t *p = lv_event_get_user_data(e);
@@ -2821,7 +2823,7 @@ static library_filter_t filter_for(library_list_t kind) {
 }
 
 static void row_clicked_cb(lv_event_t *e) {
-	if (player_sheet_drag_active() || switcher_back_drag_active()) {
+	if (player_sheet_drag_active() || switcher_back_drag_active() || pulldown_active()) {
 		return; // a swipe across the list, not a tap
 	}
 
@@ -3894,6 +3896,14 @@ static void sel_blur_round_cb(lv_event_t *e) {
 	}
 }
 
+// The pull for new music, on a list read from the index while nothing else
+// holds the rows: not in selection mode, not while they are being arranged.
+static bool pull_can_start(void *user, const lv_point_t *at) {
+	(void)at;
+	const panel_t *p = user;
+	return p->ix && !p->from_paths && !p->selecting && !p->reordering && !drag_panel;
+}
+
 static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_base) {
 	p->cfg = cfg;
 	p->is_tracks = is_tracks;
@@ -4250,6 +4260,10 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 	// and the swipe-back drag can start on it too.
 	player_sheet_attach_drag(p->list, true); // a page surface: swiping left pulls the player in
 	switcher_attach_back_gesture(p->list);
+
+	// The same pull for new music as on the Music page. A check that changes
+	// the library brings the list on screen up to date (medialist_refresh_visible).
+	pulldown_attach(p->list, cfg, "music_pull_to_check", "music_release_to_check", libraryscan_check_now, pull_can_start, p);
 
 	// Last, so both sit above the rows they cover.
 	index_build(p, cfg);

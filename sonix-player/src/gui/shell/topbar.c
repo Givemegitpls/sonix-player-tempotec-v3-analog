@@ -31,6 +31,7 @@
 #include "src/system/remote/sonixlink.h"
 #include "src/system/device/usb.h"
 #include "src/system/audio/usbdac.h"
+#include "src/system/net/http.h"
 #include "src/system/net/wifi.h"
 #include "src/system/net/wifitransfer.h"
 
@@ -102,6 +103,7 @@ static lv_obj_t *vol_label;
 static lv_obj_t *vol_icon;
 static lv_obj_t *hp_icon; // headphone jack indicator: hidden / theme / gold
 static lv_obj_t *play_icon;		 // play/pause indicator: hidden when nothing is loaded
+static lv_obj_t *vpn_icon;		 // key while a network proxy (a WireGuard addon) is set
 static lv_obj_t *library_icon;	 // Detect changes at work, or just done
 static lv_timer_t *library_timer; // takes the check glyph away
 static lv_obj_t *sonixlink_icon; // shown while a phone is driving the player
@@ -418,6 +420,10 @@ static bool bt_codec_color(const char *codec, lv_color_t *out) {
 // nothing on the other end, which is the difference between the wifi being on
 // and the wifi being connected.
 void topbar_refresh_radios(void) {
+	if (vpn_icon) {
+		lv_obj_set_hidden(vpn_icon, !http_proxy_active());
+	}
+
 	if (wifi_icon) {
 		wifi_status_t status;
 		wifi_get_status(&status);
@@ -924,6 +930,14 @@ void topbar_init(gui_config_t *cfg) {
 	lv_obj_add_style(play_icon, &theme_style_icon, 0);
 	lv_obj_set_hidden(play_icon, true);
 
+	// Right of the playback state, before the corners: the key says every
+	// HTTP(S) request of the player goes through a proxy (an addon's WireGuard
+	// tunnel) right now. Hidden unless http_proxy_active().
+	vpn_icon = lv_image_create(container_left);
+	lv_image_set_src(vpn_icon, &icon_vpn_status);
+	lv_obj_add_style(vpn_icon, &theme_style_icon, 0);
+	lv_obj_set_hidden(vpn_icon, true);
+
 	// Right of it, Detect changes while it runs and briefly once it is done
 	// (topbar_set_library_check).
 	library_icon = lv_image_create(container_left);
@@ -1027,7 +1041,7 @@ void topbar_init(gui_config_t *cfg) {
 	// until a tinted page is shown (topbar_tint_on_screen).
 	lv_style_init(&tint_text_style);
 	lv_style_init(&tint_icon_style);
-	lv_obj_t *tinted_icons[] = {vol_icon, hp_icon, play_icon, library_icon, sonixlink_icon, bt_icon, wifi_icon};
+	lv_obj_t *tinted_icons[] = {vol_icon, hp_icon, play_icon, vpn_icon, library_icon, sonixlink_icon, bt_icon, wifi_icon};
 	for (size_t i = 0; i < sizeof(tinted_icons) / sizeof(tinted_icons[0]); i++) {
 		lv_obj_add_style(tinted_icons[i], &tint_icon_style, 0);
 	}
