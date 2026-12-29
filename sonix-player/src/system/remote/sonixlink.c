@@ -27,6 +27,7 @@
 #include "src/system/library/albumart.h"
 #include "src/system/image/art_shrink.h"
 #include "src/system/core/config.h"
+#include "src/system/core/sortorder.h"
 #include "src/system/library/cue.h"
 #include "src/system/playback/playlist.h"
 // SQLite is vendored: this header, not the system's.
@@ -2201,7 +2202,7 @@ static int browse_cmp(const void *a, const void *b) {
 	if (cue_order_tracks(ea->file, eb->file, &by_track)) {
 		return by_track;
 	}
-	return strcasecmp(ea->file, eb->file);
+	return sortorder_compare(ea->file, (int)strlen(ea->file), eb->file, (int)strlen(eb->file), false, true);
 }
 
 #define BROWSE_CLAIMS 32

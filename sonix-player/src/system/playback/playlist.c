@@ -1,6 +1,7 @@
 #include "playlist.h"
 
 #include "src/system/core/config.h"
+#include "src/system/core/sortorder.h"
 #include "src/system/library/cue.h"
 #include "src/system/library/library.h"
 
@@ -252,7 +253,7 @@ static int path_cmp(const void *a, const void *b) {
 	if (cue_order_tracks(*pa, *pb, &by_track)) {
 		return by_track;
 	}
-	return strcasecmp(*pa, *pb);
+	return sortorder_compare(*pa, (int)strlen(*pa), *pb, (int)strlen(*pb), false, true);
 }
 
 void playlist_clear(void) {

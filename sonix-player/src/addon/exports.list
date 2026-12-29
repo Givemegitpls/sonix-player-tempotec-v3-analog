@@ -3341,6 +3341,13 @@
   sonix_jd_mcu_output;
   sonix_jd_prepare;
   sonix_jd_restart;
+  sortorder_compare;
+  sortorder_fold_case;
+  sortorder_group_of;
+  sortorder_key;
+  sortorder_skip_article;
+  sortorder_utf8_encode;
+  sortorder_utf8_next;
   soundfield_get_enabled;
   soundfield_get_width;
   soundfield_process;

@@ -31,6 +31,7 @@
 #include "src/gui/shell/toast.h"
 #include "src/system/playback/playlist.h"
 #include "src/system/core/lang.h"
+#include "src/system/core/sortorder.h"
 #include "src/system/core/utils.h"
 
 // ---------------------------------------------------------------------------
@@ -239,7 +240,7 @@ static int entry_cmp(const void *a, const void *b) {
 	if (cue_order_tracks(fa, fb, &by_track)) {
 		return by_track;
 	}
-	return strcasecmp(fa, fb);
+	return sortorder_compare(fa, (int)strlen(fa), fb, (int)strlen(fb), false, true);
 }
 
 // ---------------------------------------------------------------------------

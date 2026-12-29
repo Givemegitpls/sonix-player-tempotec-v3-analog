@@ -2,6 +2,7 @@
 
 #include "src/system/library/albumart.h"
 #include "src/system/core/frameprof.h"
+#include "src/system/core/sortorder.h"
 
 // SQLite's page cache for the library, in the form PRAGMA cache_size takes
 // (negative: kibibytes). See library_open().
@@ -467,211 +468,10 @@ static void note_damage(int rc) {
 // collation
 // ---------------------------------------------------------------------------
 
-// Groups, in the order they sort. A string is placed by its first character,
-// so "…" comes before "9 Crimes" comes before "Zappa" comes before a title in
-// kana, which comes before one in Chinese.
-typedef enum {
-	SORT_GROUP_EMPTY = 0,
-	SORT_GROUP_SYMBOL,
-	SORT_GROUP_DIGIT,
-	SORT_GROUP_LATIN,
-	SORT_GROUP_GREEK,
-	SORT_GROUP_CYRILLIC,
-	SORT_GROUP_KANA,	// Japanese hiragana/katakana
-	SORT_GROUP_CJK,		// Chinese (and Japanese kanji, which share the block)
-	SORT_GROUP_HANGUL,	// Korean
-	SORT_GROUP_OTHER,
-} sort_group_t;
-
-// Decodes one UTF-8 character. Advances *pos past it. Invalid bytes are
-// returned as themselves so a mis-encoded tag still sorts somewhere sensible
-// instead of stopping the comparison.
-static uint32_t utf8_next(const char *text, int length, int *pos) {
-	if (*pos >= length) {
-		return 0;
-	}
-
-	unsigned char first = (unsigned char)text[*pos];
-	int extra;
-	uint32_t code;
-
-	if (first < 0x80) {
-		(*pos)++;
-		return first;
-	} else if ((first & 0xE0) == 0xC0) {
-		extra = 1;
-		code = first & 0x1F;
-	} else if ((first & 0xF0) == 0xE0) {
-		extra = 2;
-		code = first & 0x0F;
-	} else if ((first & 0xF8) == 0xF0) {
-		extra = 3;
-		code = first & 0x07;
-	} else {
-		(*pos)++;
-		return first;
-	}
-
-	if (*pos + extra >= length) {
-		(*pos)++;
-		return first;
-	}
-
-	for (int i = 1; i <= extra; i++) {
-		unsigned char continuation = (unsigned char)text[*pos + i];
-		if ((continuation & 0xC0) != 0x80) {
-			(*pos)++;
-			return first; // truncated sequence
-		}
-		code = (code << 6) | (continuation & 0x3F);
-	}
-
-	*pos += extra + 1;
-	return code;
-}
-
-// The other direction: one code point into `out`, which needs four bytes.
-// Returns how many were written.
-//
-// Encoded by hand rather than through a library: what has to hold is that
-// these bytes compare the way the code points do, and that is a property of
-// this encoder, not of somebody else's. The sort key leans on it (see
-// library_sort_key), and utf8_next never returns more than four bytes' worth,
-// so the last branch is the top of the range and nothing is lost.
-static int utf8_encode(uint32_t code, char *out) {
-	if (code < 0x80) {
-		out[0] = (char)code;
-		return 1;
-	}
-	if (code < 0x800) {
-		out[0] = (char)(0xC0 | (code >> 6));
-		out[1] = (char)(0x80 | (code & 0x3F));
-		return 2;
-	}
-	if (code < 0x10000) {
-		out[0] = (char)(0xE0 | (code >> 12));
-		out[1] = (char)(0x80 | ((code >> 6) & 0x3F));
-		out[2] = (char)(0x80 | (code & 0x3F));
-		return 3;
-	}
-	out[0] = (char)(0xF0 | ((code >> 18) & 0x07));
-	out[1] = (char)(0x80 | ((code >> 12) & 0x3F));
-	out[2] = (char)(0x80 | ((code >> 6) & 0x3F));
-	out[3] = (char)(0x80 | (code & 0x3F));
-	return 4;
-}
-
-static sort_group_t sort_group_of(uint32_t code) {
-	if (code == 0) {
-		return SORT_GROUP_EMPTY;
-	}
-	if (code >= '0' && code <= '9') {
-		return SORT_GROUP_DIGIT;
-	}
-	if ((code >= 'A' && code <= 'Z') || (code >= 'a' && code <= 'z')) {
-		return SORT_GROUP_LATIN;
-	}
-	if (code < 0x80) {
-		return SORT_GROUP_SYMBOL; // the rest of ASCII: punctuation and space
-	}
-	if (code >= 0xC0 && code <= 0x24F) {
-		return SORT_GROUP_LATIN; // accented Latin, Latin Extended-A/B
-	}
-	if (code >= 0x370 && code <= 0x3FF) {
-		return SORT_GROUP_GREEK;
-	}
-	if (code >= 0x400 && code <= 0x4FF) {
-		return SORT_GROUP_CYRILLIC;
-	}
-	if ((code >= 0x3040 && code <= 0x30FF) || (code >= 0x31F0 && code <= 0x31FF) ||
-		(code >= 0xFF66 && code <= 0xFF9D)) {
-		return SORT_GROUP_KANA;
-	}
-	if ((code >= 0x3400 && code <= 0x4DBF) || (code >= 0x4E00 && code <= 0x9FFF) ||
-		(code >= 0xF900 && code <= 0xFAFF)) {
-		return SORT_GROUP_CJK;
-	}
-	if ((code >= 0x1100 && code <= 0x11FF) || (code >= 0xAC00 && code <= 0xD7AF)) {
-		return SORT_GROUP_HANGUL;
-	}
-	if (code >= 0x2000 && code <= 0x2BFF) {
-		return SORT_GROUP_SYMBOL; // punctuation, arrows, symbols
-	}
-	return SORT_GROUP_OTHER;
-}
-
-// Accented Latin folded to the letter underneath, so "Evolution" and
-// "Evolution" with an acute land next to each other instead of the accented
-// one being exiled past Z. Covers Latin-1 Supplement and Latin Extended-A,
-// which is every accent a European tag realistically carries.
-static uint32_t fold_latin_accent(uint32_t code) {
-	static const char LATIN1[] = "aaaaaaaceeeeiiii" // C0-CF
-								 "dnooooo\0ouuuuyps"  // D0-DF
-								 "aaaaaaaceeeeiiii" // E0-EF
-								 "dnooooo\0ouuuuypy"; // F0-FF
-
-	if (code >= 0xC0 && code <= 0xFF) {
-		char folded = LATIN1[code - 0xC0];
-		return folded ? (uint32_t)folded : code; // D7/F7 are the maths signs
-	}
-
-	// Latin Extended-A, one entry per code point from 0x100 to 0x17F. Written
-	// out run by run rather than counted by hand: the table this replaces was
-	// one letter short at U+0134 and every entry after it was shifted, which
-	// put S-caron among the Ts and L-stroke among the Ns -- in the sort and,
-	// once there was one, on the A-Z strip.
-	if (code >= 0x100 && code <= 0x17F) {
-		static const char EXT_A[] = "aaaaaa"		// 100-105 A with macron, breve, ogonek
-									"cccccccc"		// 106-10D
-									"dddd"			// 10E-111
-									"eeeeeeeeee"	// 112-11B
-									"gggggggg"		// 11C-123
-									"hhhh"			// 124-127
-									"iiiiiiiiiiii"	// 128-133, the IJ ligature included
-									"jj"			// 134-135
-									"kkk"			// 136-138
-									"llllllllll"	// 139-142, L with stroke included
-									"nnnnnnnnn"		// 143-14B
-									"oooooooo"		// 14C-153, the OE ligature included
-									"rrrrrr"		// 154-159
-									"ssssssss"		// 15A-161
-									"tttttt"		// 162-167
-									"uuuuuuuuuuuu"	// 168-173
-									"ww"			// 174-175
-									"yyy"			// 176-178
-									"zzzzzz"		// 179-17E
-									"s";			// 17F the long s
-		size_t index = code - 0x100;
-		if (index < sizeof(EXT_A) - 1) {
-			return (uint32_t)EXT_A[index];
-		}
-	}
-
-	return code;
-}
-
-// Case folding, far enough for the alphabets that have a case at all.
-static uint32_t fold_case(uint32_t code) {
-	if (code >= 'A' && code <= 'Z') {
-		return code + 32;
-	}
-	if (code >= 0xC0 && code <= 0x17F) {
-		return fold_latin_accent(code);
-	}
-	if (code >= 0x391 && code <= 0x3A9) {
-		return code + 32; // Greek
-	}
-	if (code >= 0x410 && code <= 0x42F) {
-		return code + 32; // Cyrillic
-	}
-	if (code == 0x401 || code == 0x451) {
-		return 0x435; // Ё files under Е, the way an accent files under its letter
-	}
-	if (code >= 0x400 && code <= 0x40F) {
-		return code + 80; // Cyrillic Ё and friends
-	}
-	return code;
-}
+// The order itself lives in src/system/core/sortorder.c so the Browse listing,
+// the folder queue and SonixLink compare names exactly the way the library's
+// lists do. These wrappers keep the exported names and the schema's collation
+// where the rest of the player and its addons have always found them.
 
 // Whether a leading article is skipped when a name is filed and compared. On by
 // default, which is what puts "The Beatles" under B.
@@ -687,24 +487,6 @@ static bool skip_articles = true;
 void library_set_skip_articles(bool on) { skip_articles = on; }
 bool library_skip_articles(void) { return skip_articles; }
 
-// Skips a leading article so "The Beatles" files under B. Only English and
-// Italian, which is what a tag on this device is most likely to be in.
-static int skip_article(const char *text, int length) {
-	if (!skip_articles) {
-		return 0;
-	}
-	static const char *const ARTICLES[] = {"the ", "a ",  "an ", "il ",  "lo ", "la ", "i ",
-										   "gli ", "le ", "l'",  "un ", "uno ", "una "};
-
-	for (size_t i = 0; i < sizeof(ARTICLES) / sizeof(ARTICLES[0]); i++) {
-		int article_length = (int)strlen(ARTICLES[i]);
-		if (length > article_length && strncasecmp(text, ARTICLES[i], (size_t)article_length) == 0) {
-			return article_length;
-		}
-	}
-	return 0;
-}
-
 // The collation the schema names. Compares group first, then folded code
 // points, then length -- so the result is a total order and SQLite is happy.
 // Non-static: the audiobook database registers the very same ordering (see
@@ -712,102 +494,14 @@ static int skip_article(const char *text, int length) {
 // under B here.
 int library_collate_listorder(void *unused, int len_a, const void *a, int len_b, const void *b) {
 	(void)unused;
-
-	const char *text_a = a;
-	const char *text_b = b;
-
-	int pos_a = skip_article(text_a, len_a);
-	int pos_b = skip_article(text_b, len_b);
-
-	uint32_t first_a = 0, first_b = 0;
-	int peek_a = pos_a, peek_b = pos_b;
-	first_a = utf8_next(text_a, len_a, &peek_a);
-	first_b = utf8_next(text_b, len_b, &peek_b);
-
-	sort_group_t group_a = sort_group_of(first_a);
-	sort_group_t group_b = sort_group_of(first_b);
-
-	if (group_a != group_b) {
-		return group_a < group_b ? -1 : 1;
-	}
-
-	for (;;) {
-		uint32_t code_a = utf8_next(text_a, len_a, &pos_a);
-		uint32_t code_b = utf8_next(text_b, len_b, &pos_b);
-
-		if (code_a == 0 || code_b == 0) {
-			if (code_a == code_b) {
-				return 0;
-			}
-			return code_a == 0 ? -1 : 1;
-		}
-
-		code_a = fold_case(code_a);
-		code_b = fold_case(code_b);
-
-		if (code_a != code_b) {
-			return code_a < code_b ? -1 : 1;
-		}
-	}
+	return sortorder_compare((const char *)a, len_a, (const char *)b, len_b, skip_articles, false);
 }
 
-// The collation's order, written down as bytes.
-//
-// library_collate_listorder() above compares two things, in order: the script
-// group of the first character, then the folded code points one at a time.
-// Both go into a string whose plain byte order is that same order -- the group
-// as one printable digit, then the folded code points re-encoded as UTF-8,
-// whose byte order is code point order, which is exactly what the collation
-// compares. Where one string runs out first, memcmp over the shorter length
-// and then the lengths is the same answer the collation gives, and that is what
-// SQLite's BINARY collation does.
-//
-// So "ORDER BY sortkey" answers what "ORDER BY name COLLATE listorder" answers,
-// and an ordinary index can serve it. That is the whole point: the collation is
-// registered at runtime, so no index can be built on it, and a list ordered by
-// it has to sort the entire table into a temporary b-tree before drawing a row.
-//
-// The key holds no zero byte and is never empty, so it stores as TEXT.
 void library_sort_key(const char *text, char *out, size_t out_size) {
 	if (!out || out_size < 2) {
 		return;
 	}
-	if (!text) {
-		text = "";
-	}
-
-	int length = (int)strlen(text);
-	int pos = skip_article(text, length);
-
-	// The group of the first character, unfolded -- the collation looks at it
-	// before it folds anything. The enum's numbering is the order the groups
-	// sort in, and there are ten of them, so one digit says it and compares the
-	// right way round.
-	int peek = pos;
-	uint32_t first = utf8_next(text, length, &peek);
-	size_t at = 0;
-	out[at++] = (char)('0' + (int)sort_group_of(first));
-
-	for (;;) {
-		uint32_t code = utf8_next(text, length, &pos);
-		if (code == 0) {
-			break;
-		}
-		code = fold_case(code);
-
-		char encoded[4];
-		int bytes = utf8_encode(code, encoded);
-
-		if (at + (size_t)bytes >= out_size) {
-			// Two names sharing five hundred bytes of prefix get the same key
-			// and land next to each other in an order nothing else decides.
-			break;
-		}
-		memcpy(out + at, encoded, (size_t)bytes);
-		at += (size_t)bytes;
-	}
-
-	out[at] = '\0';
+	sortorder_key(text, text ? (int)strlen(text) : 0, out, out_size, skip_articles);
 }
 
 // sortkey(x) inside SQL, so a database written before the column existed can be
@@ -839,12 +533,12 @@ static size_t fold_text(const char *text, char *out, size_t out_size) {
 	size_t at = 0;
 
 	for (;;) {
-		uint32_t code = utf8_next(text, length, &pos);
+		uint32_t code = sortorder_utf8_next(text, length, &pos);
 		if (code == 0) {
 			break;
 		}
 		char encoded[4];
-		int bytes = utf8_encode(fold_case(code), encoded);
+		int bytes = sortorder_utf8_encode(sortorder_fold_case(code), encoded);
 		if (at + (size_t)bytes >= out_size) {
 			break;
 		}
@@ -969,11 +663,11 @@ static void index_character(const char *text, char *out, size_t out_size, int *g
 	}
 
 	int length = (int)strlen(text);
-	int pos = skip_article(text, length);
+	int pos = sortorder_skip_article(text, length, skip_articles);
 	int start = pos;
 
-	uint32_t code = utf8_next(text, length, &pos);
-	sort_group_t group = sort_group_of(code);
+	uint32_t code = sortorder_utf8_next(text, length, &pos);
+	sort_group_t group = sortorder_group_of(code);
 	*group_out = group;
 
 	if (group == SORT_GROUP_LATIN && code < 0x80) {
@@ -1042,8 +736,8 @@ char library_index_letter(const char *name) {
 	}
 
 	int length = (int)strlen(name);
-	int pos = skip_article(name, length);
-	uint32_t code = utf8_next(name, length, &pos);
+	int pos = sortorder_skip_article(name, length, skip_articles);
+	uint32_t code = sortorder_utf8_next(name, length, &pos);
 
 	// '#' is the head of the list -- the empty names, the punctuation and the
 	// digits, which the collation files above A. What it is NOT is a bin for
@@ -1051,7 +745,7 @@ char library_index_letter(const char *name) {
 	// Z, and lumping them in with the digits would make one bucket stand for
 	// two ends of the same list. They get '~' instead, which says "past Z" and
 	// which an index leaves out rather than pointing at the wrong end.
-	sort_group_t group = sort_group_of(code);
+	sort_group_t group = sortorder_group_of(code);
 	if (group > SORT_GROUP_LATIN) {
 		return LIBRARY_INDEX_PAST_Z;
 	}
@@ -1059,7 +753,7 @@ char library_index_letter(const char *name) {
 		return '#';
 	}
 
-	code = fold_case(code); // an accented letter files under the plain one
+	code = sortorder_fold_case(code); // an accented letter files under the plain one
 	if (code >= 'a' && code <= 'z') {
 		return (char)(code - 32);
 	}

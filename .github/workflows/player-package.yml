@@ -114,6 +114,14 @@ jobs:
             sonix-player/tools/semver_test.c sonix-player/src/system/core/semver.c
           /tmp/semver_test
 
+      - name: Text order (host compiler, no toolchain)
+        # sortorder.c depends on libc only: the same table the library, Browse,
+        # the folder queue and SonixLink use, checked without a device.
+        run: |
+          cc -O2 -Isonix-player -o /tmp/sortorder_test \
+            sonix-player/tools/sortorder_test.c sonix-player/src/system/core/sortorder.c
+          /tmp/sortorder_test
+
       - name: Version and board
         id: names
         run: |
