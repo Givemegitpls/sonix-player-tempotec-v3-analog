@@ -1432,735 +1432,733 @@ now carry `Acquire::Retries=10`, `Acquire::ForceIPv4=true` and `Acquire::http::T
 the IPv4 pin matters because the container has no IPv6 route and apt burned whole retry
 rounds on it. A fresh `docker build` with the edited Dockerfile was run locally and succeeds.
 
-## http: медиа-прокси отвечает 206 на весь файл (2026-12-06)
+## http: the media proxy answers 206 for the whole file (2026-12-06)
 
-`stream_open_once()` в `src/system/net/http.c` принимал только `status == 200`.
-Прокси перед медиа отвечает `206 Partial Content` с
-`Content-Range: bytes 0-<last>/<total>` даже когда диапазон никто не просил:
-он зашит в сам URL, который отдаёт API. Итог — `http_stream_open()` возвращал
-false, вызывающий (у аддона piped это `pplay.c`) удалял недокачанный файл и
-молчал: ни строки в логе, ни сообщения на экране.
+`stream_open_once()` in `src/system/net/http.c` accepted only `status == 200`.
+The proxy in front of the media answers `206 Partial Content` with
+`Content-Range: bytes 0-<last>/<total>` even when nobody asked for a range:
+it is baked into the very URL the API serves. The result — `http_stream_open()` returned
+false, the caller (in the piped addon this is `pplay.c`) deleted the partially downloaded file and
+said nothing: not a line in the log, not a message on the screen.
 
-Правка: 206 принимается, когда `Content-Range` начинается с `bytes 0-` (или
-заголовка нет); 206 с началом не с нуля по-прежнему отвергается, потому что это
-кусок файла, а не файл. Правка лежит в дереве `sonix-player/src/system/net/http.c`
-незакоммиченной; бинарник с ней проверен: файл скачивается целиком.
-`http_get()` не тронут — API и обложки приходят с 200.
+Fix: 206 is accepted when `Content-Range` starts with `bytes 0-` (or
+there is no header); 206 starting elsewhere than zero is still rejected, because that is
+a chunk of a file, not a file. The fix sits in the tree `sonix-player/src/system/net/http.c`
+uncommitted; the binary with it has been tested: the file downloads in full.
+`http_get()` is untouched — API and covers arrive with 200.
 
-## mp4.c не знает фрагментированного MP4 (2026-12-06)
+## mp4.c does not know fragmented MP4 (2026-12-06)
 
-`src/system/decode/mp4.c` читает обычные `stts/stsz/stco` и на файле, где таблиц
-сэмплов нет (маленький `moov` + `moof`/`mdat`, то есть DASH-дорожка), говорит
-`is not an MP4 with audio we know how to play`, после чего `Audio: Failed to open
-decoder` и трек стоит. Так сейчас выглядит любой современный Piped: он отдаёт
-раздельные дорожки, `itag 18` (muxed) не предлагает.
+`src/system/decode/mp4.c` reads the ordinary `stts/stsz/stco` and on a file where there are no
+sample tables (a small `moov` + `moof`/`mdat`, i.e. a DASH track), it says
+`is not an MP4 with audio we know how to play`, after which `Audio: Failed to open
+decoder` and the track stalls. That is what every modern Piped looks like now: it serves
+separate tracks, does not offer `itag 18` (muxed).
 
-Чтобы это играло, нужен индекс фрагментов в `mp4.c`: `mvex/trex` для значений по
-умолчанию, затем `moof`/`traf`/`tfhd`/`tfdt`/`trun`, из них
+To play this, an index of fragments is needed in `mp4.c`: `mvex/trex` for the
+defaults, then `moof`/`traf`/`tfhd`/`tfdt`/`trun`, from them
 `frame_location()/frame_time()/frame_at_time()/mp4_audio_frame_count()`;
-размеры сэмплов читать лениво, как сейчас `stsz`. Незавершённый хвост (файл ещё
-докачивается) — индексировать только целые фрагменты. Оценка ~250-350 строк;
-аудиокниги и ALAC идут по обычным таблицам и не затрагиваются.
+sample sizes read lazily, as `stsz` does now. An unfinished tail (the file is still
+downloading) — index only whole fragments. Estimate ~250-350 lines;
+audiobooks and ALAC go by the ordinary tables and are not affected.
 
-## WebP обложек нет (2026-12-06)
+## No WebP covers (2026-12-06)
 
-Прокси инстансов отдаёт обложки как `image/webp` (`/vi_webp/...`, и на запрос
-`.jpg` тоже). Плеер декодирует JPEG/PNG/GIF: `LV_USE_LIBWEBP` выключен
-(`lv_libwebp.o` — заглушка 48 байт), libwebp в тулчейне не собран. Включается
-только сборкой libwebp под mipsel (тем же путём, что freetype/opus) плюс
-кандидаты в `albumart`/`cover`.
+The instance proxy serves covers as `image/webp` (`/vi_webp/...`, and for a `.jpg`
+request too). The player decodes JPEG/PNG/GIF: `LV_USE_LIBWEBP` is off
+(`lv_libwebp.o` is a 48-byte stub), libwebp is not built in the toolchain. It is enabled
+only by building libwebp for mipsel (the same way as freetype/opus) plus
+candidates in `albumart`/`cover`.
 
-## Файловый менеджер включает треки (2026-12-06)
+## The file manager plays tracks (2026-12-06)
 
-Референс — аддон `files` из `../sonix-player-addons/files/`: это копия
-`src/gui/library/filespage.c` (и `imageview`/`textview`) с одной добавленной
-веткой в `row_clicked_cb`. Перенесено в прошивку той же правкой: тап по
-`EXT_AUDIO`/`EXT_AUDIOBOOK` зовёт `player_play_file(file)` (очередь — папка,
-как у браузера) и `switch_screen(player_screen)`. `player.h` и `switcher.h`
-в `filespage.c` уже были подключены — сборка правок не потребовала.
+The reference is the `files` addon from `../sonix-player-addons/files/`: it is a copy of
+`src/gui/library/filespage.c` (and `imageview`/`textview`) with one added
+branch in `row_clicked_cb`. Ported into the firmware with the same change: a tap on
+`EXT_AUDIO`/`EXT_AUDIOBOOK` calls `player_play_file(file)` (queue — the folder,
+as in the browser) and `switch_screen(player_screen)`. `player.h` and `switcher.h`
+were already included in `filespage.c` — the build required no changes.
 
 ## Backport v1.3.3: upstream moved, ancestry repaired (2026-12-06)
 
-Апстрим переехал: `Jepl4r/sonix-player` → **`Tartarus6/sonix-player`** (старый
-URL отдаёт 404, https и ssh). Теги теперь `v1.3.1`, `v1.3.2`, `v1.3.3`;
-последний релиз — `v1.3.3` (`c54f8e4`, 2026-11-26), тег `1.3.0` (`a488e25`)
-остался предком.
+Upstream moved: `Jepl4r/sonix-player` → **`Tartarus6/sonix-player`** (the old
+URL returns 404, https and ssh). Tags are now `v1.3.1`, `v1.3.2`, `v1.3.3`;
+the latest release is `v1.3.3` (`c54f8e4`, 2026-11-26), tag `1.3.0` (`a488e25`)
+remained an ancestor.
 
-Родство было потеряно ребейзом: коммит `16a3d3a` «Merge tag 1.3.0» не имел
-`1.3.0` родителем, его дерево совпадало с настоящим merge `def9232` (ветка
-`upstream-1.3.0`) везде, кроме одного бинарника. Починили один раз, без
-переписывания: `git merge -s ours 1.3.0` (дерево не меняется, добавляется
-второй родитель), затем `git merge --no-ff v1.3.3`. После этого база мержа —
-`1.3.0`, и приехали ровно 73 коммита (112 файлов, +20k/−1.1k), 13 конфликтных
-файлов. Историю апстрима больше не ребейзить.
+Ancestry was lost by a rebase: commit `16a3d3a` "Merge tag 1.3.0" did not have
+`1.3.0` as a parent, its tree matched the real merge `def9232` (branch
+`upstream-1.3.0`) everywhere except one binary. Fixed once, without
+rewriting: `git merge -s ours 1.3.0` (the tree does not change, a second
+parent is added), then `git merge --no-ff v1.3.3`. After that the merge base is
+`1.3.0`, and exactly 73 commits arrived (112 files, +20k/−1.1k), 13 conflicting
+files. Do not rebase upstream history any more.
 
-Что пришло: редизайн графического EQ (`gui/audio/eqpage.c`, `eq.c/h` на
-tenths и ширине полос), японская клавиатура кана/кандзи (`system/input/
+What came: redesign of the graphical EQ (`gui/audio/eqpage.c`, `eq.c/h` on
+tenths and band width), Japanese kana/kanji keyboard (`system/input/
 kana.c`, `jpdict*.c`, `kblayout.*`), ListenBrainz (`system/listenbrainz/`,
-`gui/settings/listenbrainzsettings.c`), иврит (шрифты + `fonts.c`),
-Norsk/Ukrainian, обложки грузятся раньше, `playcount.c` теперь сам тикает.
+`gui/settings/listenbrainzsettings.c`), Hebrew (fonts + `fonts.c`),
+Norsk/Ukrainian, covers load earlier, `playcount.c` now ticks by itself.
 
-Решения по конфликтам: `README.md` и `sonix_firmware_packer.sh` — наши;
-`eqsettings.c` — апстрим (страница уехала в `eqpage.c`, наша `build_eq_page`
-удалена); `quickpanel.c` — апстрим (bit-perfect гасит кнопки) + наш индикатор
-громкости L/M/H; `medialist.c` — наш `row_update_quality(index)` + длительности
-апстрима; `musicsettings.c` — апстрим-структура, наши `build_filter_page`
-(AK4493) и трёхпозиционная громкость (pills при `gain_level_count()==3`)
-пересажены в его `musicsettings_init()`.
+Conflict decisions: `README.md` and `sonix_firmware_packer.sh` — ours;
+`eqsettings.c` — upstream (the page moved to `eqpage.c`, our `build_eq_page`
+removed); `quickpanel.c` — upstream (bit-perfect disables the buttons) + our
+L/M/H volume indicator; `medialist.c` — our `row_update_quality(index)` + upstream
+durations; `musicsettings.c` — upstream structure, our `build_filter_page`
+(AK4493) and three-position volume (pills at `gain_level_count()==3`)
+transplanted into its `musicsettings_init()`.
 
-Last.fm выкинут из прошивки (уедет в аддоны отдельной задачей): удалены
-`system/lastfm/` и `gui/settings/lastfmsettings.*`, убраны хуки из
-`playcount.c`/`main.c`/`power.c`. ListenBrainz остался. Общий `playcount`
-апстрима звал `lastfm_note_play()`, которого в нашем старом коде не было —
-поэтому удаление было дешевле моста.
+Last.fm was thrown out of the firmware (it will move to addons as a separate task): removed
+`system/lastfm/` and `gui/settings/lastfmsettings.*`, hooks removed from
+`playcount.c`/`main.c`/`power.c`. ListenBrainz stayed. The shared upstream
+`playcount` called `lastfm_note_play()`, which our old code did not have —
+so removing was cheaper than a bridge.
 
-Отложено (не сделано): ленивая сборка клавиатуры. Раньше `kb_build()` строил
-~150 объектов при первом показе; в v1.3.3 `keyboard_create()` строит всё
-сразу, и наш `kb_build`/`kb_tray_shown`/caret-gating по `shown.h` потеряны
-(файл взят из апстрима целиком). Вернуть отдельной правкой наверх нового
-`keyboard_create()`, если память/старт начнут жать.
+Deferred (not done): lazy keyboard building. Previously `kb_build()` built
+~150 objects on first show; in v1.3.3 `keyboard_create()` builds everything
+at once, and our `kb_build`/`kb_tray_shown`/caret-gating via `shown.h` are lost
+(the file was taken from upstream wholesale). Bring back with a separate change on top of the new
+`keyboard_create()`, if memory/startup start to pinch.
 
-Языки: трёхсторонний merge `R3PII` (1.3.0→v1.3.3) в `assets/BLAZE`; добавили
-`Norsk.ini`/`Ukrainian.ini` и дописали им 28 fork-ключей английским текстом.
-`scripts/check_languages.py` из v1.3.3 оставлен, но `.github/workflows/
-language-check.yml` удалён: он краснеет на уже существующих дырах в R1/R3PII.
-Ивритские шрифты скопированы в `assets/BLAZE/.../fonts/`.
+Languages: three-way merge of `R3PII` (1.3.0→v1.3.3) into `assets/BLAZE`; added
+`Norsk.ini`/`Ukrainian.ini` and appended 28 fork keys to them in English text.
+`scripts/check_languages.py` from v1.3.3 is kept, but `.github/workflows/
+language-check.yml` was removed: it turns red on the already existing gaps in R1/R3PII.
+Hebrew fonts copied into `assets/BLAZE/.../fonts/`.
 
-Масштаб: `scale_gui.py --write` прошёлся по eqpage/eqsettings/
-listenbrainzsettings/keyboard/settingsrow; в `eqpage.c` вручную обёрнуты
-`#define` (BOARD_HEIGHT, CARD_PAD, AXIS_WIDTH, KNOB...) и арифметика в
-`build_board()`. Осталось проверить на симуляторе/железе.
+Scaling: `scale_gui.py --write` ran over eqpage/eqsettings/
+listenbrainzsettings/keyboard/settingsrow; in `eqpage.c` the
+`#define`s (BOARD_HEIGHT, CARD_PAD, AXIS_WIDTH, KNOB...) and arithmetic in
+`build_board()` were wrapped by hand. Still to check on the simulator/hardware.
 
-## Аддоны: лимита нет, иконки ленивые (2026-12-06)
+## Addons: no limit, lazy icons (2026-12-06)
 
-`ADDON_MAX` (было 16) убран. Реестр — динамический: `slots` — массив указателей,
-слот `calloc` по одному и никогда не переносится (плитки держат в него
-указатели: `slot->action`, `icon_user`). Скан читает папку, сортирует имена
-(`strcasecmp`) и читает манифесты; единственный потолок — `calloc/realloc`
-(«out of memory for the registry» в логе). `info` — отдельный массив под
-`slot_count`; `addon_get()` возвращает NULL, если его не удалось выделить.
-Страницы (`music/more/streaming/wireless`) больше не держат `builtin+ADDON_MAX`
-на стеке: `calloc(builtin + addon_count())`, `gridpage_set_entries`, `free`.
-`gridpage` тоже без фиксированного `GRID_ORDER_MAX`: `perm` и `placed` — heap.
+`ADDON_MAX` (was 16) removed. The registry is dynamic: `slots` is an array of pointers,
+each slot `calloc`ed one at a time and never moved (tiles hold pointers to it:
+`slot->action`, `icon_user`). The scan reads the folder, sorts names
+(`strcasecmp`) and reads manifests; the only ceiling is `calloc/realloc`
+("out of memory for the registry" in the log). `info` is a separate array for
+`slot_count`; `addon_get()` returns NULL if it could not allocate it.
+Pages (`music/more/streaming/wireless`) no longer hold `builtin+ADDON_MAX`
+on the stack: `calloc(builtin + addon_count())`, `gridpage_set_entries`, `free`.
+`gridpage` also has no fixed `GRID_ORDER_MAX`: `perm` and `placed` are heap.
 
-Иконки: на скане только имя (`icon_remember`), PNG не читается. Декод — при
-первой отрисовке плитки, через `lv_async_call`: **во время отрисовки менять src
-нельзя** — LVGL падает на `lv_inv_area: Assertion !disp->rendering_in_progress`
-(`gridpage` вешает `LV_EVENT_DRAW_MAIN` на картинку плитки, хук только ставит
-задачу). Кэш иконок — FIFO на `ADDON_ICON_CACHE_BYTES` (256 КБ, ~11 иконок по
-21 КБ на `SC(111)`); вытеснение возвращает плитке fallback и обнуляет
-`icon_obj` через `icon_gone` (хук на `LV_EVENT_DELETE` в gridpage), чтобы не
-трогать удалённый объект. Источник декодируется stb_image (нужен альфа-канал —
-`png_scaled_decode` отдаёт RGB888 и потерял бы прозрачность логотипов), поэтому
-размер источника ограничен `ADDON_ICON_MAX_SOURCE_PIXELS` 512×512 (проверка по
-заголовку через `stbi_info` до декода: временный RGBA большой картинки — до
-мегабайта). Один PNG декодируется максимум раз, `icon_failed` предотвращает
-повторные чтения битого файла. Отладка: `SONIX_ADDON_DEBUG=1` печатает строку
-на каждое попадание в кэш (иконка, размер, байты, число).
+Icons: on scan only the name (`icon_remember`), PNG is not read. Decode — on
+first tile render, via `lv_async_call`: **you cannot change src during rendering** —
+LVGL crashes on `lv_inv_area: Assertion !disp->rendering_in_progress`
+(`gridpage` hangs `LV_EVENT_DRAW_MAIN` on the tile image, the hook only queues
+the task). Icon cache — FIFO of `ADDON_ICON_CACHE_BYTES` (256 KB, ~11 icons at
+21 KB for `SC(111)`); eviction returns the tile to the fallback and nulls
+`icon_obj` via `icon_gone` (hook on `LV_EVENT_DELETE` in gridpage), so as not to
+touch a deleted object. The source is decoded by stb_image (alpha channel needed —
+`png_scaled_decode` gives RGB888 and would lose the transparency of logos), so
+the source size is limited by `ADDON_ICON_MAX_SOURCE_PIXELS` 512×512 (check by
+header via `stbi_info` before decode: a temporary RGBA of a large image — up to
+a megabyte). One PNG is decoded at most once, `icon_failed` prevents
+repeated reads of a broken file. Debug: `SONIX_ADDON_DEBUG=1` prints a line
+for each cache hit (icon, size, bytes, count).
 
-Проверено: хост-симулятор с 64 аддонами (Section `more`, копия `addon.so` и
-иконки) — все 64 в реестре, скролл, индексы 64 иконок декодированы лениво,
-кэш 240 944 Б / 11 иконок, ассертов нет; на устройстве после прошивки — 16
-аддонов на карте (больше старого лимита) все в реестре, RSS 18.4 МБ,
-`MemFree` ~0.9 МБ, ошибок в логе нет.
+Tested: host simulator with 64 addons (Section `more`, copies of `addon.so` and
+icons) — all 64 in the registry, scroll, indexes of 64 icons decoded lazily,
+cache 240,944 B / 11 icons, no asserts; on the device after flashing — 16
+addons on the card (more than the old limit) all in the registry, RSS 18.4 MB,
+`MemFree` ~0.9 MB, no errors in the log.
 
-Попутно: `playerupdate.c` звал `sysinfo_os_version()` без `#include
-"src/system/device/sysinfo.h"` — MIPS-тулчейн это прощал, host-GCC падал на
-implicit declaration. Добавлен include.
+By the way: `playerupdate.c` called `sysinfo_os_version()` without `#include
+"src/system/device/sysinfo.h"` — the MIPS toolchain forgave this, host-GCC fell on
+implicit declaration. Added the include.
 
-## `adb reboot` не работает на этом устройстве, `adb shell reboot` работает
+## `adb reboot` does not work on this device, `adb shell reboot` does
 
-`adb reboot` отвечает `reboot failed: Bad address` (adbd не может дёрнуть
-`/sbin/reboot` через свой путь), устройство не перезагружается. Работает
-`adb shell reboot` — сразу rc=0, adbd возвращается через ~60 с.
+`adb reboot` answers `reboot failed: Bad address` (adbd cannot pull
+`/sbin/reboot` through its path), the device does not reboot. `adb shell reboot` works —
+immediately rc=0, adbd returns after ~60 s.
 
-Замена бинаря 2026-12-06 прошла по рецепту выше: `adb push` в
-`/data/sonix_player.new` (7.1 МБ), бэкап `/data/sonix_player.prev`, `rm` +
-`cp` на `/` при 6.5 МБ свободных — UBIFS уложил 7.1 МБ и оставил 2.2 МБ.
-Проверка того, что работает именно новый бинарь: `/proc/<pid>/exe` без
-`(deleted)` (старый inode был занят процессом) и строка `player: version` в
-`/mnt/sd_0/.local/sonix_player.log`; сборка из docker пишет `1.3.3/unknown`,
-потому что контейнер не видит тегов (`VERSION_OVERRIDE` — только у упаковщика).
+Replacing the binary on 2026-12-06 followed the recipe above: `adb push` to
+`/data/sonix_player.new` (7.1 MB), backup `/data/sonix_player.prev`, `rm` +
+`cp` onto `/` with 6.5 MB free — UBIFS fit 7.1 MB and left 2.2 MB.
+Checking that the new binary is the one running: `/proc/<pid>/exe` without
+`(deleted)` (the old inode was held by the process) and the line `player: version` in
+`/mnt/sd_0/.local/sonix_player.log`; the docker build writes `1.3.3/unknown`,
+because the container does not see tags (`VERSION_OVERRIDE` — packer only).
 
-## Две апстримные ветки, которые в этом порте мертвы
+## Two upstream branches that are dead in this port
 
-- **OTA образа (`ota.c`) недостижима.** `fwupdate.c:show_choice()` сразу после
-  `set_button(...)` делает `return;`, поэтому `online_clicked()` (апстримный
-  GitHub-OTA `.upt`) не вызывается, а «Via internet» идёт в
-  `player_online_clicked()` → `playerupdate.c`. Следствие: всё, что апстрим менял
-  в `ota.c` (например, `c0621af Fix sdcard check bug` — проверка карты перед OTA),
-  на V3 не исполняется; у пакета плеера свои проверки (`install: no card`,
+- **Image OTA (`ota.c`) is unreachable.** `fwupdate.c:show_choice()` right after
+  `set_button(...)` does `return;`, so `online_clicked()` (upstream
+  GitHub OTA `.upt`) is not called, and "Via internet" goes to
+  `player_online_clicked()` → `playerupdate.c`. Consequence: everything upstream changed
+  in `ota.c` (for example, `c0621af Fix sdcard check bug` — card check before OTA)
+  does not execute on V3; the player package has its own checks (`install: no card`,
   `cannot write … (is the card full?)`).
-- **Developer options → «boot the player copied off the SD card» — no-op.**
-  Тумблер есть (`src/gui/settings/devoptions.c`, флаг `/usr/data/copy-from-sd0`),
-  но `launcher/sonix_launch.c` этот файл не читает (апстримный лаунчер читает),
-  так что переключатель ничего не делает.
+- **Developer options → "boot the player copied off the SD card" — no-op.**
+  The toggle exists (`src/gui/settings/devoptions.c`, flag `/usr/data/copy-from-sd0`),
+  but `launcher/sonix_launch.c` does not read this file (the upstream launcher does),
+  so the switch does nothing.
 
-## DSD на V3: DoP невозможен, включён D2P (2026-12-06)
+## DSD on V3: DoP impossible, D2P enabled (2026-12-06)
 
-Измерено на устройстве: у карты 1 шесть контролов (`AK4493 Gain Control`,
-`AK4493 Soft Mute`, `Digital Filter`, `Left`, `Right`), `DOP_EN` нет;
-`hw:1,0` = `S16_LE S24_LE` 8k..768k, `hw:1,1` = только `S16_LE`, нативных
-DSD-форматов нигде. Драйвер AK4493 входит в DSD только при sysclk
-2.82..22.58 МГц, а DoP идёт на 176.4/352.8/705.6 кГц, т.е. остаётся PCM.
-Сток по умолчанию тоже DoP, но у него есть D2P-фолбэк (`libdsd2pcm`,
-«recover to D2P»).
+Measured on the device: card 1 has six controls (`AK4493 Gain Control`,
+`AK4493 Soft Mute`, `Digital Filter`, `Left`, `Right`), no `DOP_EN`;
+`hw:1,0` = `S16_LE S24_LE` 8k..768k, `hw:1,1` = only `S16_LE`, no native
+DSD formats anywhere. The AK4493 driver enters DSD only at sysclk
+2.82..22.58 MHz, and DoP runs at 176.4/352.8/705.6 kHz, i.e. remains PCM.
+Stock defaults to DoP too, but it has a D2P fallback (`libdsd2pcm`,
+"recover to D2P").
 
-Что теперь в порте:
-- `alsa_dac_has_dop()` (`alsa-controls.c`) — наличие `DOP_EN` через
-  `snd_ctl_elem_info`, с кешем по имени карты (оптика — другая карта);
-- `audio.c`: `output_can_do_dsd()` = не BT и есть `DOP_EN`; иначе DSD идёт в
-  `decoder_dsd_to_pcm()` (176.4 кГц, 24 бита в S32, тот же FIR, что для BT) и в
-  лог пишется `audio: DSD goes out as PCM -- … has no DSD mode`;
-- `set_dac_dop()` без `DOP_EN` ничего не пишет и не врёт в лог; при реальной
-  ошибке записи печатает `dac: DoP on|off failed: …`, а `current_dop` не
-  двигает (компенсация громкости DSD тогда не применяется);
-- `set_dac_filter()` логирует `set dac filter to N` только при успешной записи,
-  иначе `dac: cannot set the digital filter to N: …`; значение не перечитывается
-  — get у драйвера всегда 0.
+What is now in the port:
+- `alsa_dac_has_dop()` (`alsa-controls.c`) — presence of `DOP_EN` via
+  `snd_ctl_elem_info`, cached by card name (optical — another card);
+- `audio.c`: `output_can_do_dsd()` = not BT and `DOP_EN` present; otherwise DSD goes to
+  `decoder_dsd_to_pcm()` (176.4 kHz, 24 bits in S32, the same FIR as for BT) and the
+  log gets `audio: DSD goes out as PCM -- … has no DSD mode`;
+- `set_dac_dop()` without `DOP_EN` writes nothing and does not lie in the log; on an actual
+  write error prints `dac: DoP on|off failed: …`, and does not move `current_dop`
+  (DSD volume compensation is then not applied);
+- `set_dac_filter()` logs `set dac filter to N` only on a successful write,
+  otherwise `dac: cannot set the digital filter to N: …`; the value is not re-read
+  — the driver's get is always 0.
 
-Тестовый файл: `python3 /tmp/opencode/mkdsf.py out.dsf` (3 с, DSD64, 440 Гц как
-1-битный PWM, LSB-first байты) — только чтобы проверить путь, не музыка.
+Test file: `python3 /tmp/opencode/mkdsf.py out.dsf` (3 s, DSD64, 440 Hz as
+1-bit PWM, LSB-first bytes) — only to test the path, not music.
 
-DSD/D2P: после `decoder_dsd_to_pcm()` поток уже PCM 176.4 кГц, и его нельзя
-децимировать «как для наушников» — блок `dsd_as_pcm && decim_factor == 1` в
-`audio.c` считал фактор от `bluetooth_sink_rate()` (0 на проводе → 44100), из-за
-чего 176.4k уезжал в 44.1k. Теперь этот блок только под `output_is_bluetooth()`,
-и провод открывается как `PCM open on 'hw:1,0': 176400 Hz S24_LE` (проверено
-2026-12-07, лог: `audio: DSD goes out as PCM -- this output's sound card has no
-DSD mode`, трек `oneshot-dsd64.dsf` звучит как оригинальный FLAC).
+DSD/D2P: after `decoder_dsd_to_pcm()` the stream is already PCM 176.4 kHz, and it must not be
+decimated "as for headphones" — the block `dsd_as_pcm && decim_factor == 1` in
+`audio.c` computed the factor from `bluetooth_sink_rate()` (0 on wired → 44100), because of
+which 176.4k went out at 44.1k. Now this block is only under `output_is_bluetooth()`,
+and wired opens as `PCM open on 'hw:1,0': 176400 Hz S24_LE` (verified
+2026-12-07, log: `audio: DSD goes out as PCM -- this output's sound card has no
+DSD mode`, track `oneshot-dsd64.dsf` sounds like the original FLAC).
 
-Тестовые DSD-инструменты: `/tmp/opencode/pcm2dsf.c` — единственный годный
-(2-й порядок дельта-сигма): `ffmpeg -af "volume=0.36,aresample=2822400:
-resampler=soxr:precision=28" -f f32le in.f32`, затем `pcm2dsf in.f32 out.dsf`;
-вход масштабировать до пика ~0.24, модулятор clamp-ит на ±0.5. Тон: тот же
-pcm2dsf по `sine`-источнику (`volume=0.24`). `/tmp/opencode/mkdsf.py` (1-битный
-PWM, несущая 44.1 кГц) шумит в слышимой полосе — на устройстве это слышно как
-шипение, для тестов не использовать.
+Test DSD tools: `/tmp/opencode/pcm2dsf.c` — the only good one
+(2nd-order delta-sigma): `ffmpeg -af "volume=0.36,aresample=2822400:
+resampler=soxr:precision=28" -f f32le in.f32`, then `pcm2dsf in.f32 out.dsf`;
+scale the input to a peak of ~0.24, the modulator clamps at ±0.5. Tone: the same
+pcm2dsf on a `sine` source (`volume=0.24`). `/tmp/opencode/mkdsf.py` (1-bit
+PWM, carrier 44.1 kHz) is noisy in the audible band — on the device this is heard as
+hiss, do not use it for tests.
 
-Файловый менеджер и DSD-расширения: `EXT_AUDIO` в `filespage.c` содержит `iso`
-и `dsd` только для иконки; в ветке воспроизведения добавлен чёрный список
-`EXT_NO_DECODER = {"iso", "dsd"}` — иначе после появления «тап играет трек»
-эти файлы доходили до `player_play_file()` и падали в декодере. Поддержаны
-только `.dsf`/`.dff`; `.dsd`-контейнер не разбирается, SACD `.iso` — тем более
-(задокументировано в `docs/V3-ANALOG.md`).
+File manager and DSD extensions: `EXT_AUDIO` in `filespage.c` contains `iso`
+and `dsd` only for the icon; in the playback branch a blacklist was added
+`EXT_NO_DECODER = {"iso", "dsd"}` — otherwise, after "a tap plays a track" appeared,
+these files reached `player_play_file()` and crashed in the decoder. Supported
+only `.dsf`/`.dff`; the `.dsd` container is not parsed, SACD `.iso` even less
+so (documented in `docs/V3-ANALOG.md`).
 
-## DoP на V3 проверен на слух (2026-12-07): ЦАП маркеры не декодирует
+## DoP on V3 verified by ear (2026-12-07): the DAC does not decode the markers
 
-Опыт в обход плеера, `aplay` прямо на карту 1. Ключевое: кодек обесточен, пока
-не записан маршрут — `amixer -c 1 cset numid=6 <route>`; без этого `aplay`
-падает на `write error: Input/output error`, а в dmesg идёт
-`I2C_TXABRT_ABRT_7B_ADDR_NOACK`. Разъём 4.4 мм — route **3** (3.5 мм — 2,
-ничего не вставлено — 5); на чужом маршруте тишина, и это легко принять за
-неисправный формат.
+Experiment bypassing the player, `aplay` straight to card 1. Key point: the codec is unpowered until
+a route is set — `amixer -c 1 cset numid=6 <route>`; without this `aplay`
+fails with `write error: Input/output error`, and dmesg has
+`I2C_TXABRT_ABRT_7B_ADDR_NOACK`. The 4.4 mm jack — route **3** (3.5 mm — 2,
+nothing plugged in — 5); on the wrong route there is silence, and this is easy to take for
+a broken format.
 
-- `aplay -D hw:1,0 -f S24_LE -r 176400 -c 2 tone176s24le.raw` (обычный PCM,
-  24 бита в 4-байтовом слове) — чистый тон 440 Гц;
-- тот же тон, упакованный в DoP (маркеры 0x05/0xFA в старшем байте,
-  `dop447.raw`) — **шум**.
+- `aplay -D hw:1,0 -f S24_LE -r 176400 -c 2 tone176s24le.raw` (ordinary PCM,
+  24 bits in a 4-byte word) — clean 440 Hz tone;
+- the same tone packed as DoP (markers 0x05/0xFA in the high byte,
+  `dop447.raw`) — **noise**.
 
-Значит AK4493 в этом режиме читает слова как PCM: DoP без переключения кодема в
-DSD даёт именно шум. Наш D2P — единственный корректный путь без драйверной
-поддержки нативного DSD. Генераторы: `/tmp/opencode/mkdop.py` (DSF → DoP raw,
-4-байтовые слова), `/tmp/opencode/pcm2dsf.c` (PCM → DSF).
+So the AK4493 in this mode reads the words as PCM: DoP without switching the codec to
+DSD gives exactly noise. Our D2P is the only correct path without driver
+support for native DSD. Generators: `/tmp/opencode/mkdop.py` (DSF → DoP raw,
+4-byte words), `/tmp/opencode/pcm2dsf.c` (PCM → DSF).
 
-Осторожно с `-f s24le` у ffmpeg: он даёт 3-байтовые сэмплы, а `aplay -f S24_LE`
-ждёт 24 бита в 4-байтовом слове — на этом получается «шум» из корректного файла.
+Be careful with `-f s24le` on ffmpeg: it gives 3-byte samples, while `aplay -f S24_LE`
+expects 24 bits in a 4-byte word — that produces "noise" from a correct file.
 
-## Почему нативного DSD на V3 нет: CPU-DAI не объявляет формат (дизасм 2026-12-07)
+## Why there is no native DSD on V3: the CPU-DAI does not declare the format (disassembly 2026-12-07)
 
-Разбор стока (`/tmp/opencode/stock-dsd-decompile.md`) закрыл вопрос:
+Analysis of stock (`/tmp/opencode/stock-dsd-decompile.md`) closed the question:
 
-- стоковый `hiby_player` умеет просить `SNDRV_PCM_FORMAT_DSD_U32_BE` (**53**):
-  `pcm_hw_params` `0x724620`, таблица форматов `0x9c87d0`, rate = битрейт/32;
-- кодек-DAI AK4493 (`0x80685e78`) и машинный `hw_params` (`0x803ddde8`) DSD
-  поддерживают: при формате 53 ставят `sysclk = rate<<5` и зовут
-  `ak4493_set_samplerate` → `ak4493_set_dsdpcm_mode(1)` (регистр 2 бит 7);
-- **но CPU-DAI `jz-asoc-aic-i2s` (`0x80686114`) объявляет только
-  `S16_LE|S24_LE`** — бита 53 нет, и это ровно та маска, что видна на устройстве
-  у `hw:1,0`. Значит `HW_PARAMS` с DSD отвергается, и нативный путь в стоке
-  недостижим: остаётся DoP (без `DOP_EN` — шум, проверено на слух) или D2P
-  (`libdsd2pcm.so` + модуль «DSD Converter» в стоке).
-- `DSDMode` в `ot_devices.json` — про USB-гаджет
-  (`/sys/class/android_usb/f_uac_sa/dsd_native_enable`), к AK4493 отношения не
-  имеет. Ключи `AnalogDsdD2p/Dop/Native` парсятся, но только логируются; режим
-  в стоке жёстко 2 (native) и падает на CPU-DAI.
+- stock `hiby_player` can ask for `SNDRV_PCM_FORMAT_DSD_U32_BE` (**53**):
+  `pcm_hw_params` `0x724620`, format table `0x9c87d0`, rate = bitrate/32;
+- the AK4493 codec-DAI (`0x80685e78`) and the machine `hw_params` (`0x803ddde8`)
+  support DSD: for format 53 they set `sysclk = rate<<5` and call
+  `ak4493_set_samplerate` → `ak4493_set_dsdpcm_mode(1)` (register 2 bit 7);
+- **but the CPU-DAI `jz-asoc-aic-i2s` (`0x80686114`) declares only
+  `S16_LE|S24_LE`** — bit 53 is absent, and this is exactly the mask seen on the device
+  for `hw:1,0`. So `HW_PARAMS` with DSD is rejected, and the native path in stock is
+  unreachable: only DoP remains (without `DOP_EN` — noise, verified by ear) or D2P
+  (`libdsd2pcm.so` + the "DSD Converter" module in stock).
+- `DSDMode` in `ot_devices.json` is about the USB gadget
+  (`/sys/class/android_usb/f_uac_sa/dsd_native_enable`), unrelated to AK4493.
+  The keys `AnalogDsdD2p/Dop/Native` are parsed but only logged; the mode
+  in stock is hardcoded to 2 (native) and fails on the CPU-DAI.
 
-Если когда-нибудь будет своё ядро: добавить `SNDRV_PCM_FMTBIT_DSD_U32_BE` в
-маску форматов CPU-DAI (`0x806861bc`) — дальше всё уже работает. Userspace:
-`hw:1,0`, формат 53, rate = битрейт/32, сырые DSD-байты по 4 в слово, big-endian.
+If there ever is our own kernel: add `SNDRV_PCM_FMTBIT_DSD_U32_BE` to the
+CPU-DAI format mask (`0x806861bc`) — everything else already works. Userspace:
+`hw:1,0`, format 53, rate = bitrate/32, raw DSD bytes 4 to a word, big-endian.
 
-## Нативный DSD на V3: ядро (состояние 2026-12-07, пауза)
+## Native DSD on V3: kernel (state 2026-12-07, paused)
 
-Сделано и проверено по шагам (отчёты: `/tmp/opencode/stock-dsd-*.md`):
-1. **Маска форматов CPU-DAI** `0x6761c0`: `0x…45 → 0x0020011…45` (бит 53,
-   `SNDRV_PCM_FORMAT_DSD_U32_BE`). Проверка: `dsdprobe2` показывает
-   `offered formats: 2 6 53`. Работает.
-2. **Гейт `jz_i2s_hw_params`** (`0x3c7ae0`: `sra a0,v1,31 → sra a0,v1,21`;
-   `0x3c7ae4`: `andi a0,a0,0x110 → andi a0,a0,1`). Проверка: `HW_PARAMS с
-   форматом 53: ok`. Работает.
-3. **Клок CGU**: записи 2 822 400 Гц в таблице не было, `cgu_audio_set_rate`
-   упирался в терминатор (`cgu aduio set rate err … sample_rate:2822400`).
-   Патч — 24 байта в слот терминатора таблицы i2s (`0x51b700`):
-   `{600000000, 2822400, 75, 1993, div 3, 3}`. Проверка: ошибка CGU из dmesg
-   ушла. Работает.
-4. **AIC-master — ПРОВАЛ.** Патч `0x3c6d40: beq → b` (AIC всегда мастер) сделан,
-   чтобы в DSD кто-то давал битклок (в DSD `BICK` у AK4493 — вход). Итог: **весь
-   PCM звучит искажённо** (и `aplay`, и FLAC через плеер), DSD всё равно молчит.
-   Откатились на образ `v3-working.upt` (kernel `343273c6…`), где PCM целый.
+Done and verified step by step (reports: `/tmp/opencode/stock-dsd-*.md`):
+1. **CPU-DAI format mask** `0x6761c0`: `0x…45 → 0x0020011…45` (bit 53,
+   `SNDRV_PCM_FORMAT_DSD_U32_BE`). Check: `dsdprobe2` shows
+   `offered formats: 2 6 53`. Works.
+2. **Gate `jz_i2s_hw_params`** (`0x3c7ae0`: `sra a0,v1,31 → sra a0,v1,21`;
+   `0x3c7ae4`: `andi a0,a0,0x110 → andi a0,a0,1`). Check: `HW_PARAMS with
+   format 53: ok`. Works.
+3. **CGU clock**: there was no 2,822,400 Hz entry in the table, `cgu_audio_set_rate`
+   hit the terminator (`cgu aduio set rate err … sample_rate:2822400`).
+   Patch — 24 bytes into the terminator slot of the i2s table (`0x51b700`):
+   `{600000000, 2822400, 75, 1993, div 3, 3}`. Check: the CGU error from dmesg
+   is gone. Works.
+4. **AIC-master — FAILURE.** Patch `0x3c6d40: beq → b` (AIC always master) made
+   so that in DSD someone provides the bitclock (in DSD `BICK` on the AK4493 is an input). Result: **all
+   PCM sounds distorted** (both `aplay` and FLAC through the player), DSD still silent.
+   Rolled back to image `v3-working.upt` (kernel `343273c6…`), where PCM is intact.
 
-Что известно про поведение:
-- формат 53 без мастера: `HW_PARAMS ok`, поток пишется, буфер уходит, но
-  `jz_i2s_trigger` не видит битклок (`wait tansmit fifo under run error`) —
-  в итоге тишина и EIO; шипение, которое слышал владелец, было контрольными
-  прогонами PCM (форматы 2/6) по DSD-файлу;
-- `cannot prepare slave dma` — не про DSD: `jzdma` отказывается при ≥128
-  периодах в кольце; лечится параметрами (период 1024 / буфер 8192);
-- ширина 16 для формата 53 — `.bss` (`0x68199c` нули), патчить данные нельзя;
-- порядок байт: 53 (U32_BE) верен; 51 имеет ширину 0, 52 — 16-битный;
-- кодек в DSD переключается (`ak4493_set_samplerate → ak4493_set_dsdpcm_mode(1)`
-  по 2 822 400), но увидеть это из userspace нечем (теневого узла нет, `/dev/i2c`
-  нет).
+What is known about the behavior:
+- format 53 without master: `HW_PARAMS ok`, the stream is written, the buffer drains, but
+  `jz_i2s_trigger` does not see the bitclock (`wait tansmit fifo under run error`) —
+  in the end silence and EIO; the hiss the owner heard was control runs of PCM (formats 2/6) on the DSD file;
+- `cannot prepare slave dma` — not about DSD: `jzdma` refuses at ≥128
+  periods in the ring; fixed by parameters (period 1024 / buffer 8192);
+- width 16 for format 53 — `.bss` (`0x68199c` zeros), data cannot be patched;
+- byte order: 53 (U32_BE) is correct; 51 has width 0, 52 is 16-bit;
+- the codec switches to DSD (`ak4493_set_samplerate → ak4493_set_dsdpcm_mode(1)`
+  at 2,822,400), but there is no way to see this from userspace (no shadow node, no `/dev/i2c`).
 
-Дальше (следующая сессия): мастер должен включаться **только для формата 53** —
-либо патч в `jz_set_dai_fmt`/машинный `hw_params` с условием по формату (там
-известен `params_format()`), либо подменить константу fmt `0x1001` в машинном
-`hw_params` (`li a1,4097` @ `0x803dde70`) на путь мастера только при 53.
-Утилиты на устройстве: `/data/dsdprobe2`, `/data/dsdwrite`; на карте —
+Next (next session): master must turn on **only for format 53** —
+either a patch in `jz_set_dai_fmt`/machine `hw_params` with a condition on the format (there
+`params_format()` is known), or substitute the fmt constant `0x1001` in the machine
+`hw_params` (`li a1,4097` @ `0x803dde70`) with the master path only for 53.
+Utilities on the device: `/data/dsdprobe2`, `/data/dsdwrite`; on the card —
 `ref-oneshot-dsd64.dsf`, `ref-oneshot.flac`, `check441.{wav,flac}`.
 
-### gate5 (2026-12-07): «мастер только для 53» — тоже провал
+### gate5 (2026-12-07): "master only for 53" — also a failure
 
-Патчи `0x67199c: 10 10 → 20 20` (ширина 32) и `0x3c7c78: lw v1,24(sp) → ori
-v1,v0,0x4` (бит мастерства в AICFR). Проверка: **PCM 44.1k S16 трещит**.
-Причина: ветка `0x803d7b58 bnez v0,…` выбирается по `FORMAT.bits[0]`, а у S16_LE
-(2) и S24_LE (6) бит 0 тоже сброшен — они идут по той же ветке, где теперь
-ставится мастер. «Формат ≥ 32» — неверное описание ветки.
-Откат: `v3-working.upt` (ядро `343273c6…`). Дальше нужен либо настоящий
-`format == 53` (инъекция 2–4 инструкций в code cave), либо мастер в машинном
-`hw_params` внутри его DSD-ветки (`xori …0x35`).
+Patches `0x67199c: 10 10 → 20 20` (width 32) and `0x3c7c78: lw v1,24(sp) → ori
+v1,v0,0x4` (master bit in AICFR). Check: **PCM 44.1k S16 crackles**.
+Cause: branch `0x803d7b58 bnez v0,…` is selected by `FORMAT.bits[0]`, and for S16_LE
+(2) and S24_LE (6) bit 0 is also clear — they go down the same branch where master is now
+set. "Format ≥ 32" is the wrong description of the branch.
+Rollback: `v3-working.upt` (kernel `343273c6…`). Next, either a real
+`format == 53` (injecting 2–4 instructions into a code cave), or master in the machine
+`hw_params` inside its DSD branch (`xori …0x35`).
 
-### Итог по нативному DSD (2026-12-07): отложено, в сборке D2P
+### Outcome on native DSD (2026-12-07): deferred, D2P in the build
 
-gate6 (условный мастер через `36(sp)` + ширина 32) проверен: PCM чистый,
+gate6 (conditional master via `36(sp)` + width 32) tested: PCM clean,
 `HW_PARAMS 53 ok`, `sample_bits 32..32`, `frames 64`, AICFR = `0x070F0855`
-(бит 2 выставлен) — но запись всё равно падает в `wait tansmit fifo under run
-error` / `Check the audio signals with a oscilloscope??`. Значит бита мастерства
-мало: клок не доходит до линии, нужен ещё уровень (BCLK/`AICCR` или вопрос
-«кто ведущий в DSD»).
+(bit 2 set) — but the write still fails in `wait tansmit fifo under run
+error` / `Check the audio signals with a oscilloscope??`. So the master bit is not
+enough: the clock does not reach the line, another level is needed (BCLK/`AICCR` or the question
+"who is master in DSD").
 
-Решение владельца: нативный DSD отложить, в сборке — D2P (PCM 176.4 кГц).
-Образ на устройстве возвращён к ядру `sonix-packer/kernel/UIMAGE.BIN`
-(сток + один байт MMC-опроса, uImage `076e657d…`), экспериментальные патчи в
-сборку не идут. Все адреса и правки — в отчётах `/tmp/opencode/stock-dsd-gate*.md`
-и в разделах выше; продолжать с «кто даёт BICK в DSD».
+Owner's decision: defer native DSD, D2P in the build (PCM 176.4 kHz).
+Image on the device returned to kernel `sonix-packer/kernel/UIMAGE.BIN`
+(stock + one MMC-probe byte, uImage `076e657d…`), experimental patches do not go
+into the build. All addresses and patches are in the reports `/tmp/opencode/stock-dsd-gate*.md`
+and in the sections above; continue from "who gives BICK in DSD".
 
-Правило для релизных заметок (2026-12-07): в changelog и сообщение тега идёт
-только дельта между коммитами (обычно `git diff <предыдущий тег>..HEAD`), а не
-описание того, что уже было закоммичено. Каждый пункт проверять на «было/не было»
-в предыдущем теге, иначе пользователи читают список фич как список изменений.
+Rule for release notes (2026-12-07): into the changelog and the tag message goes
+only the delta between commits (usually `git diff <previous tag>..HEAD`), not
+a description of what was already committed. Check each item for "was/was not"
+in the previous tag, otherwise users read a feature list as a change list.
 
-### exports.list: забытый шаг валит релиз, а не сборку (2026-12-07)
+### exports.list: the forgotten step fails the release, not the build (2026-12-07)
 
-CI по тегу `0.6.0` упал на `make check-exports`:
+CI on tag `0.6.0` failed on `make check-exports`:
 `*** ERROR: src/addon/exports.list is stale -- an addon would fail to dlopen()`.
-Причина — новые публичные функции (страница EQ: `eq_get_band_tenths`,
+Cause — new public functions (EQ page: `eq_get_band_tenths`,
 `eq_response_curve`, `eq_save`, `eq_set_width`, `audio_get/set_bit_perfect`,
-`alsa_dac_has_dop`, плюс аудиокниги). `make target` линкуется со старым списком
-молча, а проверка идёт отдельным шагом.
+`alsa_dac_has_dop`, plus audiobooks). `make target` links with the old list
+silently, and the check runs as a separate step.
 
-Лечение: **только в контейнере** — `sonix-player/docker/build.sh regen-exports`
-(хостовый `tools/addon_exports.sh` даёт другой список: 221/209 против реальных
-14/2, суммы при этом совпадают — та самая ловушка из комментария к
-`regen-exports` в Makefile), затем `docker/build.sh check-exports` («the list
-matches the player»), пересборка плеера и коммит списка вместе с изменением. Записан также в `docs/BUILD.md` и `AGENTS.md`.
+Remedy: **container only** — `sonix-player/docker/build.sh regen-exports`
+(the host `tools/addon_exports.sh` gives a different list: 221/209 against the real
+14/2, while the sums match — that very trap from the comment on
+`regen-exports` in the Makefile), then `docker/build.sh check-exports` ("the list
+matches the player"), rebuild the player and commit the list together with the change. Also recorded in `docs/BUILD.md` and `AGENTS.md`.
 
-### Языковые строки: у каждого борда своя, V3 наследовал Blaze (2026-12-10)
+### Language strings: each board has its own, V3 inherited Blaze (2026-12-10)
 
-`screensaver_empty_note` в `sonix-packer/assets/BLAZE/.../language/*.ini` обещала
-«baseline, portrait, no larger than 480x720» — это стекло Blaze/R3 Pro II; у R1 в его
-дереве свои 480x800. Плеер же судит папку `Screensaver` по `cfg->screen_width/height`,
-то есть по панели (`board.h`: 320x480), `screensaverpics_usable()` требует baseline,
-портрет и `width <= 320 && height <= 480`. Картинка 480x720 отбрасывается молча, а
-строка — единственное, что видит пользователь.
+`screensaver_empty_note` in `sonix-packer/assets/BLAZE/.../language/*.ini` promised
+"baseline, portrait, no larger than 480x720" — that is the Blaze/R3 Pro II glass; R1 in its
+tree has its own 480x800. The player, however, judges the `Screensaver` folder by `cfg->screen_width/height`,
+i.e. by the panel (`board.h`: 320x480), `screensaverpics_usable()` requires baseline,
+portrait and `width <= 320 && height <= 480`. A 480x720 image is discarded silently, and the
+string is the only thing the user sees.
 
-Правка сделана в сборке, не в ассетах: `tools/install_tree.sh` после копирования
-`assets/BLAZE` переписывает размер в каждом `$TREE/usr/resource/sonix/language/*.ini`
-через существующий `rewrite()` (у `Norsk.ini` запись «480 x 720», поэтому маска с
-`[[:space:]]*`), а `verify_image()` в `v3_analog_packer.sh` ловит регресс — образ с
-`480x720` в любой языковой строке не пройдёт проверку. `assets/BLAZE` не трогать: те же
-файлы едут в образ Blaze, где 480x720 — правда.
+The fix is made in the build, not in the assets: `tools/install_tree.sh` after copying
+`assets/BLAZE` rewrites the size in every `$TREE/usr/resource/sonix/language/*.ini`
+via the existing `rewrite()` (`Norsk.ini` has the entry "480 x 720", hence the mask with
+`[[:space:]]*`), and `verify_image()` in `v3_analog_packer.sh` catches a regression — an image with
+`480x720` in any language string will not pass the check. Do not touch `assets/BLAZE`: the same
+files go into the Blaze image, where 480x720 is true.
 
-Тот же текст едет и в OTA: `tools/make_payload.sh` (payload для браузерной сборки и
-`payload/blobs/assets-*.tar.gz` сайта) копировал `assets/BLAZE` как есть, поэтому одной
-правки в `install_tree.sh` не хватало. Замена вынесена в `tools/fix_panel_note.sh
-<каталог language>`, его зовут оба скрипта; проверено сборкой payload во временный tar —
-14 ini с 320x480, вхождений 480x720 нет, tar воспроизводим (owner 0/0, mtime 0). Апдейт
-самого плеера (`make_update_package.sh`) везёт только бинарь и языковые файлы не трогает.
+The same text also travels into OTA: `tools/make_payload.sh` (payload for the browser build and
+`payload/blobs/assets-*.tar.gz` of the site) copied `assets/BLAZE` as is, so one
+fix in `install_tree.sh` was not enough. The replacement was moved into `tools/fix_panel_note.sh
+<language directory>`, both scripts call it; verified by building the payload into a temporary tar —
+14 ini with 320x480, no occurrences of 480x720, the tar is reproducible (owner 0/0, mtime 0). The update
+of the player itself (`make_update_package.sh`) carries only the binary and does not touch language files.
 
-## Обновления: список путей, фаза 0 (2026-12-10)
+## Updates: path list, phase 0 (2026-12-10)
 
-Решено, что «мусора не остаётся» держится не на таблице в бинаре, а на данных
-бандла: манифест несёт `files` (что должно быть) и `known` (всё, что мы когда-либо
-поставляли), применяльщик удаляет `known − files`. Список — один файл в
-репозитории, только пополняется: `sonix-packer/tools/update-paths.list`.
+It was decided that "no garbage remains" does not rest on a table in the binary but on the bundle's
+data: the manifest carries `files` (what should be there) and `known` (everything we have ever
+shipped), the applier removes `known − files`. The list is one file in the
+repository, append-only: `sonix-packer/tools/update-paths.list`.
 
-Фаза 0 сделана: засев 56 путей (сверен с деревом на устройстве — совпал, кроме
-намеренно исключённого `system-info.json`), `tools/update_paths.py`
-(`check --against`, `add`, `emit --json`, `diff --tree`), шаг в
-`.github/workflows/player-package.yml` (монотонность против ближайшего тега, у
-которого файл уже есть), скилл `.opencode/skills/sonix-update/SKILL.md`.
+Phase 0 done: seeded 56 paths (checked against the tree on the device — matched, except
+the deliberately excluded `system-info.json`), `tools/update_paths.py`
+(`check --against`, `add`, `emit --json`, `diff --tree`), a step in
+`.github/workflows/player-package.yml` (monotonicity against the nearest tag
+where the file already exists), skill `.opencode/skills/sonix-update/SKILL.md`.
 
-Исключены намеренно, и `check`/`add` это проверяют: `usr/bin/sonix_player`,
+Excluded deliberately, and `check`/`add` verify this: `usr/bin/sonix_player`,
 `usr/bin/sonix_launch`, `usr/bin/sonix_player.sh`, `etc/init.d/**`,
-`usr/resource/sonix/components/system-info.json` (две identity-строки в нём правит
-применяльщик на месте). Три имени борда не взаимозаменяемы:
-`BOARD=tempotec_v3` (make), `BOARD_ASSET=V3ANALOG` (ассеты), `BOARD_ID=v3_analog`
-(манифест); `make -s print-version BOARD=v3_analog` даёт `unknown/…`.
+`usr/resource/sonix/components/system-info.json` (the two identity strings in it are edited by
+the applier in place). The three board names are not interchangeable:
+`BOARD=tempotec_v3` (make), `BOARD_ASSET=V3ANALOG` (assets), `BOARD_ID=v3_analog`
+(manifest); `make -s print-version BOARD=v3_analog` gives `unknown/…`.
 
-## Компонентный бандл: реализован и проверен на устройстве (2026-12-10)
+## Component bundle: implemented and tested on the device (2026-12-10)
 
-Сценарий 2 работает end-to-end. Устройство: два прыжка (v1-пакет → плеер с
-применяльщиком, затем бандл), затем обычные OTA.
+Scenario 2 works end-to-end. Device: two hops (v1 package → player with the
+applier, then the bundle), then ordinary OTA.
 
-Что появилось:
-- `sonix-player/src/system/device/bundle.{c,h}` — применяльщик: манифест v2
-  (`kind: components`, `files`, `known`), проверка дайджеста архива, стейджинг на
-  карту, бэкап целей, пофайловая замена, удаление `known − files`, запись
-  `assets_version`, trial-маркер `/data/components.trial`, откат по нему, коммит из
+What appeared:
+- `sonix-player/src/system/device/bundle.{c,h}` — applier: manifest v2
+  (`kind: components`, `files`, `known`), archive digest check, staging to the
+  card, target backup, per-file replacement, removal of `known − files`, writing
+  `assets_version`, trial marker `/data/components.trial`, rollback by it, commit from
   `playerupdate_mark_healthy()`.
-- `playerupdate.c` — читает оба вида манифеста, для бандла пишет `bundle.sha256` и
-  `bundle.path`; `PACKAGE_MANIFEST_MAX` поднят до 256 КБ (в куче, не на стеке);
-  `player.prev` теперь переживает коммит — это ручной путь назад.
-- `sonix-player/tools/make_bundle.py` — сборка бандла из `update-paths.list`
-  (mode из файла, tar: manifest → sonix_player → files по порядку манифеста).
-- `web/lib/install.js` — отказ, если payload несёт `480x720` в языковых строках.
-- `scripts/check_languages.py` в CI (`.github/workflows/language-check.yml`); сами
-  дырки закрыты: 69 → 0. Ключ `l'addon %s non è partito: %s` (итальянское
-  предложение вместо ключа) заменён на `addon_start_failed`.
+- `playerupdate.c` — reads both kinds of manifest, for a bundle writes `bundle.sha256` and
+  `bundle.path`; `PACKAGE_MANIFEST_MAX` raised to 256 KB (on the heap, not on the stack);
+  `player.prev` now survives commit — it is the manual way back.
+- `sonix-player/tools/make_bundle.py` — builds the bundle from `update-paths.list`
+  (mode from the file, tar: manifest → sonix_player → files in manifest order).
+- `web/lib/install.js` — refusal if the payload carries `480x720` in language strings.
+- `scripts/check_languages.py` in CI (`.github/workflows/language-check.yml`); the gaps
+  themselves closed: 69 → 0. The key `l'addon %s non è partito: %s` (an Italian
+  sentence instead of a key) replaced with `addon_start_failed`.
 
-Грабли, каждая из которых стоила отдельной прошивки:
-- **`storage_sd_root()` пуст на старте** — карта монтируется сервисом позже, а
-  применять надо до шрифтов. `bundle.c` ищет карту сам по `storage_sd_root_aliases()`
-  и признаку `<кандидат>/sonix`.
-- **Предел манифеста 8 КБ** — компонентный манифест больше; отказ выглядел как
-  «ничего не произошло».
-- **`--install-package` не копирует архив в `sonix/update.tar`** (это делает только
-  сетевой путь) — путь к архиву теперь в `bundle.path`.
-- **Провал логирования**: до привязки лога stdout уходит в штампующий поток и
-  теряется. Применяльщик пишет свой `/data/bundle.log`, как лаунчер.
-- **Версия пакета должна быть новее запущенной** — иначе `same` и отказ; во время
-  тестов это выглядело как «пакет не ставится».
-- Пуш 43 МБ идёт 7–55 с, после него adb пропадает на 1–2 минуты (jzmmc), это не
-  поломка.
-- Польза от правила `known − files` проверена: бандл без `shairport_on.sh` снёс
-  файл с устройства, полный бандл вернул его с правами 1004:1004.
+Pitfalls, each of which cost a separate flash:
+- **`storage_sd_root()` is empty at startup** — the card is mounted by a service later, and
+  applying has to happen before fonts. `bundle.c` finds the card itself via `storage_sd_root_aliases()`
+  and the `<candidate>/sonix` marker.
+- **Manifest limit 8 KB** — the component manifest is bigger; the refusal looked like
+  "nothing happened".
+- **`--install-package` does not copy the archive to `sonix/update.tar`** (only the
+  network path does that) — the archive path is now in `bundle.path`.
+- **Logging failure**: before the log is wired up, stdout goes to the stamping stream and
+  is lost. The applier writes its own `/data/bundle.log`, like the launcher.
+- **The package version must be newer than the running one** — otherwise `same` and refusal; during
+  tests this looked like "the package does not install".
+- Pushing 43 MB takes 7–55 s, after that adb disappears for 1–2 minutes (jzmmc), that is not
+  a breakdown.
+- The benefit of the `known − files` rule verified: a bundle without `shairport_on.sh` removed
+  the file from the device, a full bundle brought it back with mode 1004:1004.
 
-### Аварийный путь бандла проверен на устройстве (2026-12-10)
+### Bundle fallback path tested on the device (2026-12-10)
 
-Сценарий: бандл с нечитаемым `default.otf` → плеер применяет набор → `fonts_init()`
-падает → `park()`. Простой `park()` копил бы счётчик вечно (он намеренно не выходит),
-поэтому добавлен `bundle_abort_trial()`: набор откатывается сразу, плеер выходит,
-лаунчер поднимает его снова. Лог устройства:
+Scenario: a bundle with an unreadable `default.otf` → the player applies the set → `fonts_init()`
+fails → `park()`. A simple `park()` would accumulate the counter forever (it deliberately never exits),
+so `bundle_abort_trial()` was added: the set rolls back immediately, the player exits,
+the launcher brings it up again. Device log:
 
     bundle: applied 56 files, version 1.3.3/0.8.0
     bundle: the set cannot come up, rolling it back now
     sonix_launch: update state lock=1 pending=0
     sonix_launch: rolled back to the previous player
 
-После: шрифт вернулся байт в байт (`962c1755…`), trial и staging пусты, бинарь
-откачен лаунчером, устройство поднялось.
+After: the font came back byte for byte (`962c1755…`), trial and staging empty, the binary
+rolled back by the launcher, the device came up.
 
-Второй дефект, найденный этим тестом: откат восстанавливал файлы с жёстким `0644`
-и владельцем от `copy_file`. Теперь режим берётся из оригинала в бэкап и из бэкапа
-при откате, плюс `chown 1004:1004`; проверено на `libbluetooth.so.3` (0755).
+A second defect found by this test: rollback restored files with a hard `0644`
+and owner from `copy_file`. Now the mode is taken from the original into the backup and from the backup
+on rollback, plus `chown 1004:1004`; verified on `libbluetooth.so.3` (0755).
 
-Сборщик бандла стал строже: сверяет версию бинаря с манифестом (нашёл реальный
-случай 0.8.0-манифеста с бинарём 0.7.7), выводит `assets_version` из даты коммита и
-дайджестов набора, и после записи прогоняет `--check` (порядок, `files ⊆ known`,
-дайджесты, запрещённые пути). CI собирает бандл и публикует с `.sha256`.
+The bundle builder became stricter: checks the binary version against the manifest (found a real
+case of a 0.8.0 manifest with a 0.7.7 binary), derives `assets_version` from the commit date and
+set digests, and after writing runs `--check` (order, `files ⊆ known`,
+digests, forbidden paths). CI builds the bundle and publishes with `.sha256`.
 
-### CI и браузерная сборка проверены локально (2026-12-10)
+### CI and browser build tested locally (2026-12-10)
 
-CI прогнан теми же командами в докере (`act` нет). Нашлось одно настоящее:
-`check-exports` падал — новые публичные функции `bundle_*` обязаны быть в
-`src/addon/exports.list` (правило проекта: список регенерируется в контейнере
-`docker/build.sh regen-exports` и коммитится вместе с кодом). После регенерации и
-пересборки — `check-exports: the list matches the player`, `check-abi` чист.
+CI run with the same commands in docker (no `act`). Found one real thing:
+`check-exports` failed — new public functions `bundle_*` must be in
+`src/addon/exports.list` (project rule: the list is regenerated in the container
+`docker/build.sh regen-exports` and committed together with the code). After regeneration and
+rebuild — `check-exports: the list matches the player`, `check-abi` clean.
 
-Прошли: `update_paths.py check`, `check_languages.py` (OK), версия/борд, semver-таблица,
-размерный гейт (7 151 556 при бюджете 13 МБ), пакет, бандл (с валидацией), payload
-(в нём исправленный текст, 26 127 524 Б).
+Passed: `update_paths.py check`, `check_languages.py` (OK), version/board, semver table,
+size gate (7,151,556 against a 13 MB budget), package, bundle (with validation), payload
+(it has the fixed text, 26,127,524 B).
 
-Полный пакер отработал с нуля (образ `sonix-packer/docker` собрался сам): образ
-`out/v3_analog.upt` 55 889 920 Б, `UPDATE.TXT` сходится по md5, `verify_image` прошёл
-включая новую проверку 480x720; `OS_version 1.3.3/8dfba0f8`.
+The full packer ran from scratch (the `sonix-packer/docker` image built itself): image
+`out/v3_analog.upt` 55,889,920 B, `UPDATE.TXT` matches by md5, `verify_image` passed
+including the new 480x720 check; `OS_version 1.3.3/8dfba0f8`.
 
-Браузерная сборка (`webtest/run.mjs build`): образ собирается, в нём `320x480`,
-`addon_start_failed` на месте; расхождений с эталоном два, оба — `system-info.json`
-(разные входные версии, не дефект).
+Browser build (`webtest/run.mjs build`): the image builds, in it `320x480`,
+`addon_start_failed` in place; two divergences from the reference, both — `system-info.json`
+(different input versions, not a defect).
 
-Проверки в веб-сборщике нет и быть не должно (решение владельца): он не проверяет
-наш пак, все проверки — в CI. Если в payload просочится 480x720, сборщик соберёт
-образ как есть и сломается на экране — вместо этого шаг CI после `make_payload.sh`
-падает, если в языковых файлах архива осталось `480x720`. Проверено на обоих
-архивах: свежий проходит, старый ловится.
+There is no check in the web builder and there should not be one (owner's decision): it does not check
+our pack, all checks are in CI. If 480x720 leaks into the payload, the builder will build the
+image as is and it will break on the screen — instead, the CI step after `make_payload.sh`
+fails if the archive's language files still contain `480x720`. Tested on both
+archives: the fresh one passes, the old one is caught.
 
-### Первый настоящий OTA: 0.6.0 -> 0.7.0 (2026-12-10)
+### First real OTA: 0.6.0 -> 0.7.0 (2026-12-10)
 
-Устройство поставили на подлинный релиз `1.3.3/0.6.0` (пакет с тега 0.6.0, вручную
-через `player.new` + `player.sha256` + `pending`, потому что штатная установка
-отказывает «older»). Затем обновление по индексу:
+The device was put onto the genuine release `1.3.3/0.6.0` (package from tag 0.6.0, manually
+via `player.new` + `player.sha256` + `pending`, because the normal install
+refuses "older"). Then update via the index:
 
-- `index.json` последнего релиза: `version 1.3.3/0.7.0`, `package …tar`, `size 7168000`,
+- `index.json` of the latest release: `version 1.3.3/0.7.0`, `package …tar`, `size 7168000`,
   `sha256 42e064b2…`;
-- на устройстве после обновления: `strings /usr/bin/sonix_player` -> `1.3.3/0.7.0`,
-  md5 бинаря `7f70cc58…` совпал с членом `sonix_player` из скачанного релизного tar;
-- `/mnt/sd_0/sonix/player.prev` = md5 `b0655331…`, это ровно бинарь 0.6.0 (ручной откат);
-- staged-файлы и `/data/update.lock` убраны, в логе лаунчера
+- on the device after the update: `strings /usr/bin/sonix_player` -> `1.3.3/0.7.0`,
+  binary md5 `7f70cc58…` matched the `sonix_player` member from the downloaded release tar;
+- `/mnt/sd_0/sonix/player.prev` = md5 `b0655331…`, that is exactly the 0.6.0 binary (manual rollback);
+- staged files and `/data/update.lock` removed, in the launcher log
   `update state lock=0 pending=1 -> installed the new player`.
 
-Попутно: busybox `wget` на устройстве не умеет https (`can't execute 'ssl_helper'`);
-сеть проверяется только самим плеером (`tls.c`). Wi-Fi поднимали руками
-(`/sbin/wifi_on.sh`, `udhcpc -i wlan0`), после чего устройство само перезагрузилось.
+By the way: busybox `wget` on the device does not do https (`can't execute 'ssl_helper'`);
+the network is checked only by the player itself (`tls.c`). Wi-Fi was brought up by hand
+(`/sbin/wifi_on.sh`, `udhcpc -i wlan0`), after which the device rebooted on its own.
 
-В релизе 0.7.0 опубликованы и `sonix-bundle-v3_analog.tar` (42 823 680 Б) с `.sha256` —
-CI-шаг из этой ветки сработал. Но индекс бандл пока не предлагает: доставка
-компонентов по сети — следующий шаг.
+In release 0.7.0 `sonix-bundle-v3_analog.tar` (42,823,680 B) with `.sha256` was also published —
+the CI step from this branch worked. But the index does not offer the bundle yet: delivery of
+components over the network is the next step.
 
-### Доставка компонентов по индексу: код есть, сети — нет (2026-11-12)
+### Component delivery via the index: code exists, no network (2026-11-12)
 
-`index.json` теперь несёт `components` (собирается из фрагмента
-`make_update_package.sh`, поле пишется, когда передан `BUNDLE`; пустое — `null`,
-и jq его выбрасывает). Плеер разбирает запись в `updateindex_parse()`
-(`src/system/device/updateindex.c`, выделено ради тестируемости) и, если бандл
-есть, качает его вместо пакета: `playerupdate_remote_install()` подменяет url/
-sha/size и идёт тем же путём (скачивание в `sonix/update.tar`, проверка дайджеста,
-стейджинг бинаря, `bundle.path`/`bundle.sha256`). Размер в карточке показывает
-скачиваемое, то есть бандл.
+`index.json` now carries `components` (built from the fragment of
+`make_update_package.sh`, the field is written when `BUNDLE` is passed; empty — `null`,
+and jq drops it). The player parses the entry in `updateindex_parse()`
+(`src/system/device/updateindex.c`, split out for testability) and, if a bundle
+is present, downloads it instead of the package: `playerupdate_remote_install()` substitutes url/
+sha/size and goes the same way (download to `sonix/update.tar`, digest check,
+staging the binary, `bundle.path`/`bundle.sha256`). The size in the card shows what is being
+downloaded, i.e. the bundle.
 
-Проверено: `tools/updateindex_test.c` — 8 случаев (пакет, бандл с url, бандл без
-url, бандл без дайджеста, чужой борд, запись без дайджеста, не-JSON, без
-`devices`); в CI отдельным шагом. Сборка, `check-exports` (список регенерирован:
-`updateindex_parse`), `check-abi` — чисто.
+Tested: `tools/updateindex_test.c` — 8 cases (package, bundle with url, bundle without
+url, bundle without digest, foreign board, entry without digest, non-JSON, without
+`devices`); in CI as a separate step. Build, `check-exports` (list regenerated:
+`updateindex_parse`), `check-abi` — clean.
 
-**Не проверено**: скачивание бандла по сети и его применение после ребута. Причина:
-хост и плеер в одной сети, но точка доступа изолирует клиентов (ping и TCP между
-192.168.1.131 и 192.168.1.124 не ходят), публичные файлохранилища недоступны или
-слишком медленные, а GitHub-релиза с новым индексом ещё нет. Это первый тест
-после публикации 0.7.1: устройство на 0.7.0 должно получить бандл и применить его.
+**Not tested**: downloading the bundle over the network and applying it after a reboot. Reason:
+the host and player are on the same network, but the access point isolates clients (ping and TCP between
+192.168.1.131 and 192.168.1.124 do not go), public file hosts are unreachable or
+too slow, and there is no GitHub release with the new index yet. This is the first test
+after 0.7.1 is published: a device on 0.7.0 should get the bundle and apply it.
 
-Android/сеть: `wget` на устройстве без https (`ssl_helper` нет), плеер ходит своим
-`tls.c`; `wpa_supplicant` умирает, если его контрол сокет потрогать руками —
-поднимать Wi-Fi только `/sbin/wifi_on.sh` + `udhcpc`.
+Android/network: `wget` on the device has no https (`ssl_helper` missing), the player uses its own
+`tls.c`; `wpa_supplicant` dies if its control socket is touched by hand —
+bring up Wi-Fi only with `/sbin/wifi_on.sh` + `udhcpc`.
 
-Бандл сейчас: 42 813 440 Б (56 файлов, несжатый tar). Из них шрифты 24.4 МиБ,
-библиотеки 5.2, программы 1.7, картинки/базы 1.5, языки 1.0, прочее 0.2, бинарь
-7.15. Если вес начнёт мешать — уменьшать за счёт шрифтов (возить отдельно) или
-сжатия (распаковка потоком на карту, память плеера не задействована).
+The bundle now: 42,813,440 B (56 files, uncompressed tar). Of which fonts 24.4 MiB,
+libraries 5.2, programs 1.7, images/databases 1.5, languages 1.0, other 0.2, binary
+7.15. If the weight starts to get in the way — reduce at the expense of fonts (ship them separately) or
+compression (stream unpacking to the card, player memory not involved).
 
-### Компоненты по сети проверены end-to-end (2026-12-11)
+### Components over the network tested end-to-end (2026-12-11)
 
-Релиз 0.7.0 (перевыпущенный, с `components` в индексе) против устройства на
-`1.3.3/0.6.99` (локальная сборка с разбором компонентов, версия ниже релиза):
+Release 0.7.0 (reissued, with `components` in the index) against a device on
+`1.3.3/0.6.99` (local build with component parsing, version older than the release):
 
-- `--update-from-index` -> индекс по https, выбрана запись `components`,
-  бандл скачан в `/mnt/sd_0/sonix/update.tar` (42 823 680 Б, ровно размер актива),
-  дайджест сверен с индексом, затем `player.new`, `pending`, `bundle.path`,
+- `--update-from-index` -> index over https, the `components` entry selected,
+  bundle downloaded to `/mnt/sd_0/sonix/update.tar` (42,823,680 B, exactly the asset size),
+  digest compared with the index, then `player.new`, `pending`, `bundle.path`,
   `bundle.sha256`;
-- ребут -> лаунчер подменил бинарь, плеер применил набор:
+- reboot -> launcher swapped the binary, player applied the set:
   `bundle: applied 56 files, version 1.3.3/0.7.0, assets 2026.12.11.71acc5b8`;
-- после коммита staging чист, `player.prev` остался, trial и lock сняты;
-- содержимое сверено с релизным бандлом: `English.ini`, `libbluetooth.so.3`,
-  `bluealsa`, `default.otf` — MATCH; `assets_version` записан в образ.
+- after commit staging is empty, `player.prev` stayed, trial and lock cleared;
+- contents compared with the release bundle: `English.ini`, `libbluetooth.so.3`,
+  `bluealsa`, `default.otf` — MATCH; `assets_version` written into the image.
 
-Попутно два дефекта:
-- `[update] index_url`, оставленный в `/data/device_config.ini` от локального
-  теста, уводил обновление на мёртвый хост — теперь это проверяется первым делом;
-- CLI-режимы теряли последнюю строку лога (relay не успевал дописать на выходе):
-  добавлен `atexit(logging_flush)` в `logging_init`. Без него причина отказа
-  обновления не видна вообще.
+By the way, two defects:
+- `[update] index_url` left in `/data/device_config.ini` from a local
+  test led the update to a dead host — this is now checked first;
+- CLI modes lost the last log line (relay did not have time to write it on exit):
+  added `atexit(logging_flush)` in `logging_init`. Without it the reason for the update
+  refusal is not visible at all.
 
-### Один артефакт: бандл внутри пакета, проверено с 0.6.0 (2026-12-11)
+### One artifact: bundle inside the package, tested from 0.6.0 (2026-12-11)
 
-Решение владельца: один файл на релиз, никакого второго бандла и поля `components`
-в индексе. План — `.opencode/plan-single-bundle.md`.
+Owner's decision: one file per release, no second bundle and no `components` field
+in the index. Plan — `.opencode/plan-single-bundle.md`.
 
-Сделано: `embed_bundle.py` вкладывает `bundle.json` + 56 файлов после бинаря;
-`make_update_package.sh` вызывает его при `BUNDLE=`; плеер снова качает ровно
-`package`, разбор `components` из индекса удалён; `bundle.c` читает вложенный
-архив (manifest → sonix_player → bundle.json → файлы); CI собирает бандл во
-временный файл и вкладывает его, отдельного ассета больше нет.
+Done: `embed_bundle.py` embeds `bundle.json` + 56 files after the binary;
+`make_update_package.sh` calls it with `BUNDLE=`; the player downloads exactly
+`package` again, parsing `components` from the index removed; `bundle.c` reads the embedded
+archive (manifest → sonix_player → bundle.json → files); CI builds the bundle into a
+temporary file and embeds it, there is no separate asset any more.
 
-Два бага, найденные проверкой на устройстве (оба чинились в этом же заходе):
-- `bundle_apply_staged` требовал `bundle.sha256`, которого у вложенного архива
-  нет → «nothing staged», набор молча выбрасывался при коммите;
-- при вложенном архиве код второй раз пропускал «бинарь» и уходил в ошибку, но
-  флаг успеха уже стоял → в логе врало `applied 56 files`, не записав ничего.
-  Теперь ошибки выставляют `failed`, а `bundle.sha256` — необязательный сайдкар.
+Two bugs found by testing on the device (both fixed in the same pass):
+- `bundle_apply_staged` required `bundle.sha256`, which the embedded archive does not
+  have → "nothing staged", the set was silently discarded at commit;
+- with the embedded archive the code skipped "binary" a second time and went into an error, but
+  the success flag was already set → the log lied `applied 56 files`, having written nothing.
+  Now errors set `failed`, and `bundle.sha256` is an optional sidecar.
 
-Проверка: настоящий `0.6.0` (билет из релиза 0.6.0) + старые тексты `480x720` →
-один `--install-package` (42 813 440 Б) → ребут → `1.3.3/0.7.2`, все проверенные
-файлы (языки, шрифт, `libbluetooth`, `bluealsa`, `bluetoothd`, `main.conf`)
-совпали с архивом по sha256, режимы 0755/0644, владелец 1004:1004, `assets_version`
-записан, staging чист, `player.prev` = 0.6.0.
+Check: genuine `0.6.0` (ticket from release 0.6.0) + old `480x720` texts →
+one `--install-package` (42,813,440 B) → reboot → `1.3.3/0.7.2`, all checked
+files (languages, font, `libbluetooth`, `bluealsa`, `bluetoothd`, `main.conf`)
+matched the archive by sha256, modes 0755/0644, owner 1004:1004, `assets_version`
+written, staging empty, `player.prev` = 0.6.0.
 
-### Апстрим v1.3.4 (2026-12-26)
+### Upstream v1.3.4 (2026-12-26)
 
-Merge `v1.3.4` (`04680a1`, 9 декабря) в ветку `upstream-1.3.4`, конфликтов 13 в
-13 файлах; сборка и `check-abi` чисты, `check-exports` регенерирован, образ
-собран и проверен (`1.3.4/<dirty>`, до коммита/тега).
+Merge `v1.3.4` (`04680a1`, 9 December) into branch `upstream-1.3.4`, 13 conflicts in
+13 files; build and `check-abi` clean, `check-exports` regenerated, image
+built and verified (`1.3.4/<dirty>`, before commit/tag).
 
-Что пришло: жест pull-to-check (`gui/shell/pulldown.c/h`, `library_check_now`),
-обобщённый `settingsrow_toggle_expandable/expanded`, слайдер стендбая до 720 мин,
-норвежская раскладка, тег `PART`, `MAX_FREEFORM` 64, shuffle на xorshift64.
+What came: pull-to-check gesture (`gui/shell/pulldown.c/h`, `library_check_now`),
+generalized `settingsrow_toggle_expandable/expanded`, standby slider up to 720 min,
+Norwegian layout, tag `PART`, `MAX_FREEFORM` 64, shuffle on xorshift64.
 
-Как решалось (на будущее):
-- Last.fm в v1.3.4 включён апстримом обратно (`main.c`, `musicsettings.c`,
-  `lastfm_init()`), у нас он остаётся аддоном: три файла (`lastfm.c/h`,
-  `lastfmsettings.c`) удалены (modify/delete), строки в `main.c` и
-  `musicsettings.c` убраны, `FEATURES.md` помечен аддоном.
-- `settingsrow.c`: нельзя брать `--theirs` целиком — у нас в `make_slider`/
-  `make_ticks` правки порта (`theme_inset_slider_knob`, `theme_slider_knob_half`,
-  `built_sliders` + delete-cb). Взял наш HEAD и вручную перенёс три хунка
-  апстрима (overflow visible; generic expand; контейнер `content` в
-  toggle_slider), обернув числа `SC()`.
-- `pulldown.c`: `PULL_START_PX`/`PULL_MAX_PX`/`PULL_DISC_SIZE` в `SC()`,
-  `icons.h` заменён на `icons_select.h`. Новых иконок в v1.3.4 нет —
-  `icons_small.c` перегенерировать не пришлось.
-- Языки: трёхсторонний merge-file (base v1.3.3:R3PII, theirs v1.3.4:R3PII) —
-  один конфликт в `Japanese.ini` (`musicsettings_detect_changes_note`, взят
-  апстрим). Ключей missing 0, duplicates 0, extra 31 — наши V3-строки;
+How it was resolved (for the future):
+- Last.fm in v1.3.4 is turned back on by upstream (`main.c`, `musicsettings.c`,
+  `lastfm_init()`), for us it stays an addon: three files (`lastfm.c/h`,
+  `lastfmsettings.c`) deleted (modify/delete), lines in `main.c` and
+  `musicsettings.c` removed, `FEATURES.md` marked as an addon.
+- `settingsrow.c`: you cannot take `--theirs` wholesale — our port has changes in `make_slider`/
+  `make_ticks` (`theme_inset_slider_knob`, `theme_slider_knob_half`,
+  `built_sliders` + delete-cb). Took our HEAD and manually carried over three hunks
+  of upstream (overflow visible; generic expand; `content` container in
+  toggle_slider), wrapping the numbers in `SC()`.
+- `pulldown.c`: `PULL_START_PX`/`PULL_MAX_PX`/`PULL_DISC_SIZE` in `SC()`,
+  `icons.h` replaced with `icons_select.h`. There are no new icons in v1.3.4 —
+  `icons_small.c` did not have to be regenerated.
+- Languages: three-way merge-file (base v1.3.3:R3PII, theirs v1.3.4:R3PII) —
+  one conflict in `Japanese.ini` (`musicsettings_detect_changes_note`, took
+  upstream). Keys missing 0, duplicates 0, extra 31 — our V3 strings;
   `scripts/check_languages.py` OK.
-- Апстрим переименовал `check_languages.py` в `tools/check-languages.py`;
-  git счёл это rename и нашего `scripts/check_languages.py`; наш workflow
-  (`language-check.yml`) оставлен наш, файл `scripts/check_languages.py`
-  восстановлен, оба лежат (содержимое одинаковое).
+- Upstream renamed `check_languages.py` to `tools/check-languages.py`;
+  git treated this as a rename and ours as `scripts/check_languages.py`; our workflow
+  (`language-check.yml`) was kept ours, the file `scripts/check_languages.py`
+  restored, both are present (contents identical).
 - `README.md`, `.github/workflows/language-check.yml`,
-  `sonix-packer/sonix_firmware_packer.sh` — `--ours` (у апстрима своя версия
-  packer'а с `RELEASE_BUILD`/dev-суффиксом; хунк в нём разрешён нашим текстом).
-- `exports.list` перегенерирован внутри docker: + `library_check_now`,
+  `sonix-packer/sonix_firmware_packer.sh` — `--ours` (upstream has its own version of the
+  packer with `RELEASE_BUILD`/dev suffix; the hunk in it is resolved with our text).
+- `exports.list` regenerated inside docker: + `library_check_now`,
   `pulldown_active/attach/set_enabled`, `settingsrow_toggle_expandable/expanded`;
-  − `settingsrow_toggle_slider_expanded` (удалён апстримом; аддоны, если звали
-  его, получат undefined на dlopen — проверить при обновлении аддонов).
-- `OS_version` в `system-info.json` = `1.3.4`; `docs/V3-ANALOG.md` — Upstream
+  − `settingsrow_toggle_slider_expanded` (removed by upstream; addons, if they called
+  it, will get undefined on dlopen — check when updating addons).
+- `OS_version` in `system-info.json` = `1.3.4`; `docs/V3-ANALOG.md` — Upstream
   base v1.3.4.
 
-### Books убран из прошивки, SD card порт из Ribbon-UI (2026-12-26)
+### Books removed from the firmware, SD card port from Ribbon-UI (2026-12-26)
 
-**Books.** Плитки «books» в More больше нет; э-бук-подсистема удалена из дерева
-целиком (`src/gui/ebook/`, `src/system/ebook/`), `ebookpage_init`/`ebookreader_init`/
-`ebooksettings_init`/`ebookmarkspage_init` убраны из `gui.c`, `config_ebook_store()`
-и `ebook_config.ini` — из `config.c/h`, `main.c` и `factoryreset.c`. Ключи
-`ebook*` в языках и иконки `icon_ebook_*`/`icon_menu_books` остались (безвредны;
-`audiobookextras.c` пользуется `ebookmarks_*`/`ebookreader_bookmark_saved`).
-`filespage.c` по-прежнему рисует значок для `.epub`.
+**Books.** The "books" tile is gone from More; the e-book subsystem is removed from the tree
+entirely (`src/gui/ebook/`, `src/system/ebook/`), `ebookpage_init`/`ebookreader_init`/
+`ebooksettings_init`/`ebookmarkspage_init` removed from `gui.c`, `config_ebook_store()`
+and `ebook_config.ini` — from `config.c/h`, `main.c` and `factoryreset.c`. The `ebook*` keys
+in languages and icons `icon_ebook_*`/`icon_menu_books` stayed (harmless;
+`audiobookextras.c` uses `ebookmarks_*`/`ebookreader_bookmark_saved`).
+`filespage.c` still draws the icon for `.epub`.
 
-**SD card (порт из Drane22/Ribbon-UI, GPLv3):**
-- `system/device/fatcheck.c/.h`, `cardtest.c/.h` — взяты из Ribbon-UI как есть
-  (свой чекер lost-кластеров FAT32/exFAT; тест 16 МБ). Хост-тест Ribbon
-  `tests/fatcheck_tests.c` прогнан вручную: gcc + fatcheck.c, хост с dosfstools
-  и exfatprogs, PASS (`FAT32 and exFAT lost-cluster check, guard and repair passed`).
-- `system.c/.h`: `storage_probe_unclean()` (dirty-флаг boot-сектора
+**SD card (port from Drane22/Ribbon-UI, GPLv3):**
+- `system/device/fatcheck.c/.h`, `cardtest.c/.h` — taken from Ribbon-UI as is
+  (their own lost-cluster checker for FAT32/exFAT; 16 MB test). Ribbon host test
+  `tests/fatcheck_tests.c` run by hand: gcc + fatcheck.c, host with dosfstools
+  and exfatprogs, PASS (`FAT32 and exFAT lost-cluster check, guard and repair passed`).
+- `system.c/.h`: `storage_probe_unclean()` (dirty flag of the boot sector
   FAT16/FAT32/exFAT), `storage_card_unclean/fstype/usable`,
   `storage_check_supported/card` (unmount → count_tree → fatcheck_run → mount),
-  `storage_format_supported/card` (`/bin/mkfs.fat -F 32 -n SONIX`, пути fallback
-  `/bin/mkfs.vfat`, `/sbin/mkdosfs`), `storage_format_active`. Handover из Ribbon
-  не взят. Важно: `storage_probe_unclean(device)` вызывается и в ветке
-  «карта уже смонтирована» (`mount_sd`), иначе на V3 `card_fs` остаётся OTHER и
-  Check/format/состояние не работают — карта там почти всегда смонтирована до
-  старта плеера.
+  `storage_format_supported/card` (`/bin/mkfs.fat -F 32 -n SONIX`, fallback paths
+  `/bin/mkfs.vfat`, `/sbin/mkdosfs`), `storage_format_active`. Handover from Ribbon
+  not taken. Important: `storage_probe_unclean(device)` is called in the
+  "card already mounted" branch too (`mount_sd`), otherwise on V3 `card_fs` stays OTHER and
+  Check/format/state do not work — on V3 the card is almost always mounted before the player
+  starts.
 - `gui/settings/cardpage.c/.h`: Used/Free/File system/State + unclean note, Check
-  card (read → confirm → repair), Speed test, Format card (2 подтверждения,
-  battery >=30% или зарядка — `battery_ok()` локально в cardpage, аналог
-  `systempage`). Экран `cardpage_screen` создаётся в `gui.c` (иначе
-  `lv_screen_load: Check failed`). Строка Settings → System — ключ
-  `system_sd_card` (не `settings_storage`: на экране должно быть «SD card»).
-- Языки BLAZE: 38 ключей `cardpage_*` взяты из Ribbon-UI (у них все 14 языков
-  переведены) и дописаны в конец .ini.
-- `exports.list` перегенерирован: + cardtest_run, fatcheck_run, storage_card_*,
+  card (read → confirm → repair), Speed test, Format card (2 confirmations,
+  battery >=30% or charging — `battery_ok()` locally in cardpage, analogous to
+  `systempage`). The `cardpage_screen` screen is created in `gui.c` (otherwise
+  `lv_screen_load: Check failed`). Settings → System line — key
+  `system_sd_card` (not `settings_storage`: the screen must say "SD card").
+- BLAZE languages: 38 `cardpage_*` keys taken from Ribbon-UI (all 14 languages
+  translated there) and appended to the end of the .ini.
+- `exports.list` regenerated: + cardtest_run, fatcheck_run, storage_card_*,
   storage_check_*, storage_format_*; − config_ebook_store,
   config_store_move_section.
-- Добавлен host `make host`: на хосте storage layer смотрит на `/mnt/sd_0`, а не
-  на `SONIX_SD_ROOT` (он только для браузера), поэтому страница SD card в
-  симуляторе показывает «No card»; на устройстве — реальная карта.
-- **На устройстве не проверено**: dirty-флаг на 3.10 ядре, mkfs.fat из плеера,
-  fatcheck на живой карте, скролл длинной страницы Storage (там больше строк).
+- Added host `make host`: on the host the storage layer looks at `/mnt/sd_0`, not
+  at `SONIX_SD_ROOT` (that is only for the browser), so the SD card page in the
+  simulator shows "No card"; on the device — the real card.
+- **Not tested on the device**: dirty flag on the 3.10 kernel, mkfs.fat from the player,
+  fatcheck on a live card, scrolling the long Storage page (it has more lines).
 
-### Прокси-коннектор для аддонов (в рамках API 2, 2026-12-27)
+### Proxy connector for addons (as part of API 2, 2026-12-27)
 
-В плеер добавлен общий (не WG-специфичный) SOCKS5-хук для HTTP-слоя:
+A shared (not WG-specific) SOCKS5 hook was added to the player for the HTTP layer:
 `http_proxy_set("socks5://host:port")` / `http_proxy_clear()` / `http_proxy_active()`
-(`src/system/net/http.c`, `socks5.c/h`). Он действует в единственной точке
-исходящих TCP плеера — `connect_to()` в `http.c`: при активном прокси и не
-локальном хосте (loopback/`.local` идут напрямую) соединение идёт SOCKS5
-CONNECT, имя передаётся как ATYP 3 (резолвит прокси, важно для регионов), TLS/SNI
-и редиректы не меняются. Отказ прокси — ошибка `http_proxy_failed`, без падения
-напрямую (fail closed). Настройка runtime-only: аддон ставит при старте туннеля,
-`stop()` вызывает `http_proxy_clear()`. `SONIX_ADDON_API` остаётся 2 —
-структуры не менялись, экспорты аддитивны. Host-тест: `tools/socks5_test.c`
+(`src/system/net/http.c`, `socks5.c/h`). It acts at the single point of the player's outbound TCP —
+`connect_to()` in `http.c`: when the proxy is active and the host is not
+local (loopback/`.local` go direct) the connection uses SOCKS5
+CONNECT, the name is passed as ATYP 3 (resolved by the proxy, important for regions), TLS/SNI
+and redirects do not change. Proxy refusal — error `http_proxy_failed`, no falling back
+directly (fail closed). The setting is runtime-only: the addon sets it on tunnel start,
+`stop()` calls `http_proxy_clear()`. `SONIX_ADDON_API` stays 2 —
+structures did not change, exports are additive. Host test: `tools/socks5_test.c`
 (gcc + socks5.c, PASS).
 
-### Ключик прокси в статус-баре (2026-12-27)
+### Proxy key in the status bar (2026-12-27)
 
-`topbar.c`: иконка `icon_vpn_status` (key-round SVG `assets/icons/vpn-status.svg`,
-26 px → 17 px в small-наборе) в левой группе сразу после `play_icon`, перед
-library/sonixlink; видна при `http_proxy_active()`, опрашивается в
-`topbar_refresh_radios()` (радио-таймер 2 с, функция уже экспортирована — аддон
-может дёрнуть её сразу после `http_proxy_set/clear`). Иконка добавлена в
-`tools/svg_to_lvgl.py` и перегенерирована только `--small-only` (её политика:
-`icons.c` не трогаем); в tinted_icons входит. Проверено в симуляторе через
-LD_PRELOAD-хук, вызывающий `http_proxy_set`.
+`topbar.c`: icon `icon_vpn_status` (key-round SVG `assets/icons/vpn-status.svg`,
+26 px → 17 px in the small set) in the left group right after `play_icon`, before
+library/sonixlink; visible when `http_proxy_active()`, polled in
+`topbar_refresh_radios()` (2 s radio timer, the function is already exported — an addon
+can call it right after `http_proxy_set/clear`). The icon was added to
+`tools/svg_to_lvgl.py` and regenerated only with `--small-only` (its policy:
+we do not touch `icons.c`); it is included in tinted_icons. Verified in the simulator via an
+LD_PRELOAD hook calling `http_proxy_set`.
 
-### Service registry: yandex/zvuk отрезаны при 10 declared (2026-12-27)
+### Service registry: yandex/zvuk cut off at 10 declared (2026-12-27)
 
-`SERVICE_MAX` был 8 и обслуживал и `declared[]`, и `open_services[]`; actual
-services уже 8 (piped,qobuz,soundcloud,spotify,subsonic,tidal,yandex,zvuk),
-плюс addonstore/gearboy с owns_paths/cache_path -> declared переполнялся на
-yandex/zvuk. Фикс: `SERVICE_MAX 16` (open), `DECLARED_MAX 32` отдельно
-(service.c), и `slot_read` регистрирует declared также при одном `cache_path`
-(без `owns_paths` — чтобы app-аддоны не считались service tracks). Манифесты
-addonstore/gearboy могут оставить owns_paths, но чище убрать owns_paths и
-оставить cache_path.
+`SERVICE_MAX` was 8 and served both `declared[]` and `open_services[]`; actual
+services are already 8 (piped,qobuz,soundcloud,spotify,subsonic,tidal,yandex,zvuk),
+plus addonstore/gearboy with owns_paths/cache_path -> declared overflowed onto
+yandex/zvuk. Fix: `SERVICE_MAX 16` (open), `DECLARED_MAX 32` separately
+(service.c), and `slot_read` registers declared also with just one `cache_path`
+(without `owns_paths` — so app addons are not counted as service tracks). The
+addonstore/gearboy manifests can keep owns_paths, but it is cleaner to drop owns_paths and
+keep cache_path.
 
-### Docker-сборка в git worktree и версия (2026-12-27)
+### Docker build in a git worktree and version (2026-12-27)
 
-В worktree `.git` — файл, указывающий за пределы каталога репозитория. Раньше
-`docker/build.sh` монтировал только рабочее дерево, `git` в контейнере отвечал
-`not a git repository`, Makefile брал `BUILD_VERSION := <base>/unknown`, и
-`make_bundle.py` с версией из `make print-version` отказывал
-`does not carry the version ...`. Теперь `build.sh` монтирует git common dir,
-если он вне дерева (`git rev-parse --git-common-dir`), и версии совпадают.
+In a worktree `.git` is a file pointing outside the repository directory. Previously
+`docker/build.sh` mounted only the working tree, `git` in the container answered
+`not a git repository`, the Makefile took `BUILD_VERSION := <base>/unknown`, and
+`make_bundle.py` with the version from `make print-version` refused
+`does not carry the version ...`. Now `build.sh` mounts the git common dir
+if it is outside the tree (`git rev-parse --git-common-dir`), and the versions match.
 
-### API аддонов: 2 основной, 1 принимается с предупреждением (2026-12-27)
+### Addon API: 2 main, 1 accepted with a warning (2026-12-27)
 
-`SONIX_ADDON_API` = 2, но `addon.c` принимает манифест с `api: 1` и вызывает
-entry/stop/service с тем номером, что в манифесте. Warning
-`addon_api_old_warning` показывается тостом при каждом открытии API 1 аддона
-(ключ добавлен во все 42 языковых файла трёх деревьев). API 1 и 2 различаются
-только числом: структуры `addon.h`/`addon_service.h` не менялись; аддонам,
-которые звали удалённые экспорты (`settingsrow_toggle_slider_expanded`,
-`config_ebook_store`, `config_store_move_section`), всё равно нужна пересборка.
+`SONIX_ADDON_API` = 2, but `addon.c` accepts a manifest with `api: 1` and calls
+entry/stop/service with the number from the manifest. Warning
+`addon_api_old_warning` is shown as a toast each time an API 1 addon is opened
+(key added to all 42 language files of the three trees). API 1 and 2 differ
+only in the number: the `addon.h`/`addon_service.h` structures did not change; addons
+that called removed exports (`settingsrow_toggle_slider_expanded`,
+`config_ebook_store`, `config_store_move_section`) still need a rebuild.
 
-### Безопасное извлечение карты (2026-12-28)
+### Safe card removal (2026-12-28)
 
-`storage_eject_card()` (`system.c`) — тот же teardown, что у power-off: остановить
-playback, закрыть БД/аддоны/логи, `sync()`, `umount()` (при EBUSY — remount
-read-only). `card_ejected` держит supervisor и add/insert-события от remount,
-сбрасывается на remove/add uevent. На странице Settings → System → SD card —
-строка «Safely remove card» с подтверждением, работой в отдельном потоке и
-состоянием «Safe to remove»; ключи `cardpage_eject*` и `cardpage_state_ejected`
-добавлены в 14 языков BLAZE. `exports.list` пополнен `storage_card_ejected`,
-`storage_eject_card`, `storage_eject_supported`. Следующий релиз после 0.7.0 —
-**0.8.0** (не 0.7.x); тег `0.8.0` ставится после коммита merge.
+`storage_eject_card()` (`system.c`) — the same teardown as power-off: stop
+playback, close DB/addons/logs, `sync()`, `umount()` (on EBUSY — remount
+read-only). `card_ejected` is held by the supervisor and add/insert events from remount,
+reset on remove/add uevent. On the Settings → System → SD card page —
+the line "Safely remove card" with confirmation, work in a separate thread and
+state "Safe to remove"; keys `cardpage_eject*` and `cardpage_state_ejected`
+added to 14 BLAZE languages. `exports.list` supplemented with `storage_card_ejected`,
+`storage_eject_card`, `storage_eject_supported`. Next release after 0.7.0 —
+**0.8.0** (not 0.7.x); tag `0.8.0` is placed after the merge commit.
 
-### OTA на чистом образе 0.7.0: запятая в system-info (2026-12-28)
+### OTA on a clean 0.7.0 image: comma in system-info (2026-12-28)
 
-Проверено на устройстве: образ `1.3.3/0.7.0` (build `111220260123`) + пакет
-`1.3.4/0.7.0-dirty`. Applier вставлял `"assets_version"` перед `}` без запятой,
-если поля ещё не было — `system-info.json` становился невалидным JSON (образ
-0.7.0 его не содержал, поэтому баг вскрылся только на чистом образе; прошлые
-применения шли по ветке замены значения). Исправлено в `identity_write()`
-(`bundle.c`): trim перед `}`, запятая при необходимости. Повторный тест после
-фикса: JSON валиден, 56 файлов совпадают по sha/размеру/режиму, бинарник
-заменён, staging очищен. Снимок: `/tmp/opencode/device-snapshots/after-ota-fixed/`.
+Tested on the device: image `1.3.3/0.7.0` (build `111220260123`) + package
+`1.3.4/0.7.0-dirty`. The applier inserted `"assets_version"` before `}` without a comma
+if the field was not there yet — `system-info.json` became invalid JSON (the 0.7.0 image
+did not contain it, so the bug surfaced only on a clean image; previous
+applies went through the value-replacement branch). Fixed in `identity_write()`
+(`bundle.c`): trim before `}`, comma if needed. Retest after the
+fix: JSON valid, 56 files match by sha/size/mode, the binary
+replaced, staging cleared. Snapshot: `/tmp/opencode/device-snapshots/after-ota-fixed/`.
